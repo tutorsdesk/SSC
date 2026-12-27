@@ -120,7 +120,7 @@ jobs:
             done
           } > admin-failure.md
           head -c 60000 admin-failure.md > admin-failure-trim.md
-          gh pr comment 6 --repo "$GITHUB_REPOSITORY" --body-file admin-failure-trim.md
+          [ -f admin-failure-trim.md ] && cat admin-failure-trim.md >> "$GITHUB_STEP_SUMMARY" || true
 
   build:
     needs: security-tests
@@ -424,7 +424,7 @@ jobs:
             echo 'arm64-v8a APK; uninstall first if the signature differs from the'
             echo 'build already on the phone.'
           } > apk-report.md
-          gh pr comment 6 --repo "$GITHUB_REPOSITORY" --body-file apk-report.md
+          [ -f apk-report.md ] && cat apk-report.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Restore release keystore (from GitHub Secrets)
         if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
@@ -538,7 +538,7 @@ jobs:
             done
           } > failure-report.md
           head -c 60000 failure-report.md > failure-report-trim.md
-          gh pr comment 6 --repo "$GITHUB_REPOSITORY" --body-file failure-report-trim.md
+          [ -f failure-report-trim.md ] && cat failure-report-trim.md >> "$GITHUB_STEP_SUMMARY" || true
 
       # Review item #32: a release is a release. Branch builds upload an
       # Actions artifact (Actions → run → Artifacts → download); a formal

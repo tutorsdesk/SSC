@@ -244,6 +244,7 @@ Deno.serve(async (req: Request) => {
       .from("bkash_payments")
       .select("plan")
       .eq("trxid", trxId)
+      .eq("user_id", user.id)
       .maybeSingle();
     const planId = pending?.plan as string | undefined;
     const plan = planId ? await configuredPlan(supa, planId) : undefined;
