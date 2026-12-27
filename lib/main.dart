@@ -206,6 +206,16 @@ class _CrashReportGateState extends State<_CrashReportGate> {
           ),
         ),
         actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('Copy details'),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: report));
+              ScaffoldMessenger.maybeOf(c)?.showSnackBar(
+                const SnackBar(content: Text('Crash details copied.')),
+              );
+            },
+          ),
           FilledButton(
             onPressed: () => Navigator.pop(c),
             child: const Text('OK'),

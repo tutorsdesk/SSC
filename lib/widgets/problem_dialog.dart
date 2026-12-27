@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../theme/app_theme.dart';
@@ -228,6 +229,27 @@ class _ProblemCardState extends State<_ProblemCard> {
                                 height: 1.45,
                                 color: Color(0xFF8A4B4E),
                               ),
+                            ),
+                          ),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: const Text('Copy details'),
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(
+                                  text: [
+                                    widget.title,
+                                    widget.message,
+                                    widget.detail!,
+                                  ].join('\n'),
+                                ));
+                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Details copied.'),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                         ],
