@@ -3,16 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/connectivity_service.dart';
-import 'offline_dialog.dart';
 
 /// The banner is built above the app Navigator by MaterialApp.builder. Use a
-/// key for the actual Navigator so the blocking dialog is pushed on its
-/// overlay rather than looking for a Navigator in the banner's context.
+/// key for the actual Navigator so app-level dialogs can be pushed from
+/// outside the widget tree.
 final rootNavigatorKey = GlobalKey<NavigatorState>();
 
-/// Keeps the app-level connectivity listener alive and presents the blocking
-/// offline dialog. The former non-blocking upper banner is intentionally not
-/// rendered; the full-screen offline state is the only offline UI surface.
+/// Shows a non-blocking strip at the top while the device is offline. The
+/// bundled question bank, PDF export and OMR scanning keep working, so the
+/// app never blocks on launch. Online-only actions call [requireOnline].
 class ConnectivityBanner extends StatefulWidget {
   final Widget child;
   const ConnectivityBanner({super.key, required this.child});
@@ -23,7 +22,6 @@ class ConnectivityBanner extends StatefulWidget {
 
 class _ConnectivityBannerState extends State<ConnectivityBanner> {
   bool _offline = false;
-  bool _dialogOpen = false;
   StreamSubscription<bool>? _sub;
 
   @override
@@ -35,42 +33,12 @@ class _ConnectivityBannerState extends State<ConnectivityBanner> {
     ConnectivityService.instance.start();
     // The first real check lands asynchronously — sync up when it does.
     ConnectivityService.instance.refresh().then(_onConnectivity);
-    if (_offline) unawaited(_blockOffline());
-  }
-
-  Future<void> _blockOffline() async {
-    if (!mounted || _dialogOpen || ConnectivityService.instance.isOnline) {
-      return;
-    }
-    final overlayContext = rootNavigatorKey.currentState?.overlay?.context;
-    if (overlayContext == null) {
-      // The initial connectivity result can arrive before the Navigator's
-      // overlay has mounted. Retry after the first frame rather than leaving
-      // the app without its blocking offline state.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !ConnectivityService.instance.isOnline) {
-          unawaited(_blockOffline());
-        }
-      });
-      return;
-    }
-    _dialogOpen = true;
-    await showOfflineDialog(overlayContext);
-    _dialogOpen = false;
-    if (mounted && !ConnectivityService.instance.isOnline) {
-      unawaited(_blockOffline());
-    }
   }
 
   void _onConnectivity(bool online) {
     if (!mounted) return;
     final next = !online;
-    if (next == _offline) {
-      if (next) unawaited(_blockOffline());
-      return;
-    }
-    _offline = next;
-    if (next) unawaited(_blockOffline());
+    if (next != _offline) setState(() => _offline = next);
   }
 
   @override
@@ -80,5 +48,68 @@ class _ConnectivityBannerState extends State<ConnectivityBanner> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (_offline)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1B1F2A),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.cloud_off_rounded,
+                            size: 18, color: Colors.white70),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Offline. Papers, PDFs and OMR scanning still work. '
+                            'Sign-in, sync, payments and AI need internet.',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Call before an online-only action (sign-in, sync, payment, AI). Returns
+/// true when online. When offline it explains the problem in a short message
+/// and returns false, so the app itself never blocks.
+bool requireOnline(BuildContext context, String action) {
+  if (ConnectivityService.instance.isOnline) return true;
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    SnackBar(
+      content: Text('$action needs an internet connection. Try again when you are online.'),
+    ),
+  );
+  return false;
 }
