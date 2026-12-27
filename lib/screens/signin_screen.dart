@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../widgets/offline_banner.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../services/auth_service.dart';
@@ -42,7 +41,6 @@ class _SignInScreenState extends State<SignInScreen> {
 
   Future<void> _signIn() async {
     FocusScope.of(context).unfocus();
-    if (!requireOnline(context, 'Sign-in')) return;
     setState(() {
       _busy = true;
       _err = null;

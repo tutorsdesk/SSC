@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import '../widgets/offline_banner.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
@@ -157,7 +156,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   Future<void> _buy() async {
     final plan = _plan;
     if (_buying || plan == null) return;
-    if (!requireOnline(context, 'Payment')) return;
     if (!AuthService.isLoggedIn) {
       await _problem(
         'Sign in first',
