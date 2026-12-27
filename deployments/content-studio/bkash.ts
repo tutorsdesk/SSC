@@ -21,12 +21,11 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
-// ⚠️ PLAN PRICES — must match lib/services/bkash_service.dart
+// Fallback prices only. Live prices come from the paid_plan_offers table.
 type Plan = { amount: number; periodDays: number | null; label: string };
 const PLANS: Record<string, Plan> = {
   monthly: { amount: 299, periodDays: 30, label: "Pro Monthly" },
   yearly: { amount: 2499, periodDays: 365, label: "Pro Yearly" },
-  lifetime: { amount: 19999, periodDays: null, label: "Pro One-time" },
 };
 
 // Production gateway. For bKash SANDBOX testing set the edge-function
@@ -225,13 +224,17 @@ Deno.serve(async (req: Request) => {
       }
 
       // Remember this TrxID so verify() only honours payments WE started.
-      await supa.from("bkash_payments").insert({
+      const { error: recordError } = await supa.from("bkash_payments").insert({
         trxid: trxId,
         email: user.email ?? "",
         user_id: user.id,
         plan: planId!,
         amount: plan.amount,
+        status: "pending",
       });
+      if (recordError) {
+        return json({ ok: false, error: "Could not record the payment. Try again." }, 500);
+      }
 
       return json({ ok: true, trxId, checkoutUrl, amount: plan.amount });
     }
@@ -240,30 +243,55 @@ Deno.serve(async (req: Request) => {
     const trxId = String(payload.trxId ?? "");
     if (!trxId) return json({ ok: false, error: "Missing trxId." }, 400);
 
-    const { data: pending } = await supa
+    // Only this user's own payments can be verified.
+    const { data: pending, error: pendingError } = await supa
       .from("bkash_payments")
-      .select("plan")
+      .select("plan,status")
       .eq("trxid", trxId)
       .eq("user_id", user.id)
       .maybeSingle();
+    if (pendingError) return json({ ok: false, error: "Could not read the payment." }, 500);
     const planId = pending?.plan as string | undefined;
     const plan = planId ? await configuredPlan(supa, planId) : undefined;
     if (!plan) {
       return json({ ok: false, error: "Unknown payment — it was not started from this app." }, 400);
     }
 
+    // Already credited: answer without touching the profile again.
+    if (pending?.status === "credited") return json({ ok: true, status: "active" });
+
     const inquiry = await bkaashCall("paymentInquiry", { TrxID: trxId });
     const status = String(inquiry.PaymentStatus ?? "").toLowerCase();
 
     if (status === "success") {
+      // Atomic claim: only one request can flip this row from pending to
+      // credited. A concurrent or repeated verify gets zero rows back.
+      const { data: claimed, error: claimError } = await supa
+        .from("bkash_payments")
+        .update({ status: "credited", credited_at: nowIso() })
+        .eq("trxid", trxId)
+        .eq("user_id", user.id)
+        .eq("status", "pending")
+        .select("trxid");
+      if (claimError) return json({ ok: false, error: "Could not record the payment." }, 500);
+      if (!claimed || claimed.length === 0) return json({ ok: true, status: "active" });
+
       let until: string | null = null;
       if (plan.periodDays != null) {
         until = new Date(Date.now() + plan.periodDays * 86400000).toISOString();
       }
-      await supa
+      const { error: profileError } = await supa
         .from("profiles")
         .update({ is_pro: true, pro_until: until, pro_plan: planId, pro_updated_at: nowIso() })
         .eq("id", user.id);
+      if (profileError) {
+        // Release the claim so a retry can credit the payment.
+        await supa
+          .from("bkash_payments")
+          .update({ status: "pending", credited_at: null })
+          .eq("trxid", trxId);
+        return json({ ok: false, error: "Could not activate Pro. Try again." }, 500);
+      }
 
       return json({ ok: true, status: "active" });
     }

@@ -448,6 +448,18 @@ jobs:
           set -o pipefail
           flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }} --dart-define=ENABLE_PLAN_DIAGNOSTICS=true 2>&1 | tee flutter-build.log
 
+      # Branch builds keep their signed APK as a downloadable Actions artifact.
+      # Tags publish through the release steps instead. This artifact is
+      # production-signed, so it is visible to anyone with repository read access.
+      - name: Upload branch APK artifact (not a release)
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' && !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: APK-branch-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Surface release build errors as annotations
         if: ${{ failure() && env.HAS_RELEASE_SIGNING == 'true' }}
         run: |
