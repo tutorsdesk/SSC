@@ -26,7 +26,7 @@ type Plan = { amount: number; periodDays: number | null; label: string };
 const PLANS: Record<string, Plan> = {
   monthly: { amount: 299, periodDays: 30, label: "Pro Monthly" },
   yearly: { amount: 2499, periodDays: 365, label: "Pro Yearly" },
-  lifetime: { amount: 799, periodDays: null, label: "Pro One-time" },
+  lifetime: { amount: 19999, periodDays: null, label: "Pro One-time" },
 };
 
 // Production gateway. For bKash SANDBOX testing set the edge-function
