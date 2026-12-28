@@ -260,7 +260,7 @@ void _shadeLeftToRight(img.Image im, double minLight) {
       final f = minLight + (1 - minLight) * (x / (w - 1));
       final i = (y * w + x) * 4;
       for (var c = 0; c < 3; c++) {
-        bytes[i + c] = (bytes[i + c] * f).round().clamp(0, 255);
+        bytes[i + c] = math.min(255, (bytes[i + c] * f).round());
       }
     }
   }
