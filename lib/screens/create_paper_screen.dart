@@ -429,6 +429,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
             ),
             pageImages: preview!.pages,
           );
+          await c.clearStoredDraft();
           if (mounted)
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -442,13 +443,16 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
             subjectCode: PaperComposer.codes[d.subjectId],
             setCode: d.setCode,
           );
+          await c.clearStoredDraft();
         } else if (action == 'print') {
           await Printing.layoutPdf(onLayout: (_) async => preview!.pdf);
+          await c.clearStoredDraft();
         } else {
           await Printing.sharePdf(
             bytes: preview!.pdf,
             filename: 'question-paper.pdf',
           );
+          await c.clearStoredDraft();
         }
       },
     );

@@ -31,6 +31,7 @@ class PaperController extends OperationController {
   String? saveError;
   bool initialized = false;
   bool _generationAwaitingReview = false;
+  bool _draftCleared = false;
 
   PaperController({
     required this.composer,
@@ -105,6 +106,7 @@ class PaperController extends OperationController {
   }
 
   void _apply(PaperSnapshot snapshot) {
+    _draftCleared = false;
     _undo.add(_current);
     if (_undo.length > 60) _undo.removeAt(0);
     _redo.clear();
@@ -506,6 +508,23 @@ class PaperController extends OperationController {
     });
   }
 
+  /// Removes the autosaved draft after the paper was saved or exported. The
+  /// open editor keeps its state; the next edit starts a new draft.
+  Future<void> clearStoredDraft() async {
+    _saveTimer?.cancel();
+    _draftCleared = true;
+    savedAt = null;
+    _writes = _writes.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(scopedDraftKey);
+      } catch (_) {
+        // Storage failure leaves the draft in place; it is not a user error.
+      }
+    });
+    await _writes;
+  }
+
   Future<void> flush() {
     _saveTimer?.cancel();
     final snapshot = _current;
@@ -530,7 +549,9 @@ class PaperController extends OperationController {
   @override
   void dispose() {
     _saveTimer?.cancel();
-    if (initialized && saveError == null) unawaited(flush());
+    if (initialized && saveError == null && !_draftCleared) {
+      unawaited(flush());
+    }
     super.dispose();
   }
 }

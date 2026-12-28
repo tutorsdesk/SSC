@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../controllers/paper_controller.dart';
+import '../models/paper_draft.dart';
 import '../theme/design_tokens.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/app_logo.dart';
@@ -1032,9 +1033,58 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                _presetRow(),
               ],
             ),
           ),
         ),
       );
+
+  /// One-tap SSC starting points. They open the builder prefilled with the
+  /// subject and format; the teacher still reviews before generating.
+  Widget _presetRow() => Row(
+        children: [
+          for (final preset in _ssPresets) ...[
+            Expanded(
+              child: SizedBox(
+                height: 108,
+                child: ReferenceActionCard(
+                  icon: PhosphorIcons.filePlus,
+                  label: preset.label,
+                  multiline: true,
+                  onTap: () => _openPreset(preset),
+                ),
+              ),
+            ),
+            if (preset != _ssPresets.last) const SizedBox(width: 12),
+          ],
+        ],
+      );
+
+  Future<void> _openPreset(_SscPreset preset) async {
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.createPaper,
+      arguments: CreatePaperArgs(
+        subjectId: preset.subjectId,
+        format: preset.format,
+      ),
+    );
+    AppStyle.mood.value = WorkspaceMood.home;
+    if (mounted) load();
+  }
 }
+
+class _SscPreset {
+  final String label;
+  final String subjectId;
+  final PaperFormat format;
+  const _SscPreset(this.label, this.subjectId, this.format);
+}
+
+const _ssPresets = <_SscPreset>[
+  _SscPreset('Physics\nModel Test', 'physics', PaperFormat.board),
+  _SscPreset('Chemistry\nMCQ only', 'chemistry', PaperFormat.mcq),
+  _SscPreset('General Math\nModel Test', 'general_math', PaperFormat.board),
+];
