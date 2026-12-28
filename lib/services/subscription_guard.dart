@@ -59,6 +59,24 @@ class SubscriptionGuard {
           content: Text(message),
           actions: [
             TextButton(
+              onPressed: () async {
+                // Just paid? Refresh the entitlement from the server, then say
+                // what changed. The dialog stays closed only after the check.
+                await SubscriptionState.instance.refresh();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (context.mounted) {
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Subscription status checked. Try the feature again.',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Check status'),
+            ),
+            TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('OK'),
             ),
