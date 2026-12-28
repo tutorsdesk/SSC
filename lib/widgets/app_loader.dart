@@ -16,25 +16,14 @@ class AppLoader extends StatefulWidget {
   State<AppLoader> createState() => _AppLoaderState();
 }
 
-class _AppLoaderState extends State<AppLoader>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _spin = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2400),
-  )..repeat();
-
+/// The spinner stops when reduced motion is on, the app is backgrounded, or
+/// its tab is hidden (MotionLoopState), so it does not keep the CPU awake.
+class _AppLoaderState extends MotionLoopState<AppLoader> {
   @override
-  void dispose() {
-    _spin.dispose();
-    super.dispose();
-  }
+  Duration get period => const Duration(milliseconds: 2400);
 
   @override
   Widget build(BuildContext context) {
-    final still = MotionPolicy.reduce(context);
-    if (still) _spin.stop();
-    if (!still && !_spin.isAnimating) _spin.repeat();
-
     return Scaffold(
       backgroundColor: Colors.white,
       body: Center(
@@ -70,9 +59,9 @@ class _AppLoaderState extends State<AppLoader>
                     ),
                   ),
                   AnimatedBuilder(
-                    animation: _spin,
+                    animation: motion,
                     builder: (context, _) => Transform.rotate(
-                      angle: _spin.value * 2 * math.pi,
+                      angle: motion.value * 2 * math.pi,
                       child: CustomPaint(
                         size: const Size(124, 124),
                         painter: _OrbitPainter(still ? 0 : 1),
