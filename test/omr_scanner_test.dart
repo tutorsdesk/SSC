@@ -459,6 +459,7 @@ void main() {
       expect(res.subjectCode, '109');
       expect(res.setCode, 1);
     });
+  });
 
   group('adaptive threshold', () {
     test('marks a filled bubble in bright light and not a blank one in shade',
@@ -600,4 +601,4 @@ void main() {
       );
     });
   });
-});
+}
