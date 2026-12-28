@@ -514,7 +514,13 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
             context,
             title: 'Could not read this OMR sheet',
             message: res.error ?? 'Scan failed',
-            detail: 'Version $kAppVersion',
+            detail:
+                'Keep all four corner marks visible, lay the sheet flat, and '
+                'scan in even light. Version $kAppVersion',
+            actions: [
+              ProblemAction('Retake', () => _openCamera(), primary: true),
+              const ProblemAction('Close', _noopOmr),
+            ],
           );
         }
         return;
@@ -2129,3 +2135,5 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     _snack('Saved key restored (${draft.total} questions).');
   }
 }
+
+void _noopOmr() {}
