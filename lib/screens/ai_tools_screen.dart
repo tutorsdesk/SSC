@@ -109,15 +109,15 @@ class _AiToolsScreenState extends State<AiToolsScreen> {
   Future<void> run() async {
     if (!requireOnline(context, 'AI generation')) return;
     await c.execute(
-        command: command,
-        subjectId: subject,
-        chapters: chapter == null ? [] : [chapter!],
-        count: count,
-        level: level,
-        text: input.text.trim(),
-        instruction: instruction.text.trim(),
-        attachments: attachments,
-      );
+      command: command,
+      subjectId: subject,
+      chapters: chapter == null ? [] : [chapter!],
+      count: count,
+      level: level,
+      text: input.text.trim(),
+      instruction: instruction.text.trim(),
+      attachments: attachments,
+    );
   }
 
   String label(TeacherCommand cmd) => switch (cmd) {

@@ -114,7 +114,8 @@ bool requireOnline(BuildContext context, String action) {
   if (ConnectivityService.instance.isOnline) return true;
   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
     SnackBar(
-      content: Text('$action needs an internet connection. Try again when you are online.'),
+      content: Text(
+          '$action needs an internet connection. Try again when you are online.'),
     ),
   );
   return false;
