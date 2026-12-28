@@ -1,0 +1,191 @@
+/* Portfolio-style layer: editorial type, big numerals, a feature marquee,
+   sticky section titles and an oversized footer wordmark. Loaded last.
+   Keeps every data-* hook and state class (is-active, is-next, visible, ...) intact. */
+
+:root {
+  --pf-ink: #0a0a0a;
+  --pf-paper: #f4f3ef;
+  --pf-muted: #6b6a65;
+  --pf-line: rgba(10, 10, 10, 0.12);
+  --pf-ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+body { background: var(--pf-paper); }
+
+/* Editorial section titles */
+.section-index {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--pf-muted);
+}
+.section-index::before {
+  content: "";
+  width: 28px;
+  height: 1px;
+  background: currentColor;
+}
+
+h2 {
+  font-size: clamp(40px, 5.6vw, 84px);
+  line-height: .96;
+  letter-spacing: -.055em;
+  font-weight: 700;
+}
+
+/* Hero: give the headline more weight and room */
+.hero h1 {
+  font-size: clamp(52px, 5.2vw, 80px);
+  letter-spacing: -.07em;
+}
+.hero-lede { font-size: 17px; }
+
+/* Feature marquee under the hero */
+.marquee {
+  overflow: hidden;
+  border-block: 1px solid var(--pf-line);
+  background: var(--pf-ink);
+  color: var(--pf-paper);
+  padding: 22px 0;
+  margin-top: 110px;
+}
+.marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 48px;
+  animation: pf-marquee 38s linear infinite;
+}
+.marquee-track span {
+  font-size: clamp(22px, 2.6vw, 34px);
+  font-weight: 700;
+  letter-spacing: -.035em;
+  white-space: nowrap;
+}
+.marquee-track span::after {
+  content: "✦";
+  margin-left: 48px;
+  font-size: .6em;
+  vertical-align: middle;
+  opacity: .5;
+}
+.marquee:hover .marquee-track { animation-play-state: paused; }
+@keyframes pf-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+/* Statement: a large editorial intro */
+.statement {
+  padding-top: 150px;
+  padding-bottom: 40px;
+}
+.statement h2 {
+  max-width: 980px;
+  font-size: clamp(44px, 6vw, 92px);
+}
+
+/* Workflow: big numerals and sticky heading on wide screens */
+.workflow-head {
+  position: sticky;
+  top: 110px;
+  align-self: start;
+}
+.steps article b {
+  display: block;
+  font-size: clamp(64px, 8vw, 120px);
+  line-height: .9;
+  letter-spacing: -.06em;
+  font-weight: 700;
+  color: transparent;
+  -webkit-text-stroke: 1px var(--pf-ink);
+  transition: color .5s var(--pf-ease), -webkit-text-stroke-color .5s;
+}
+.steps article:hover b {
+  color: var(--pf-ink);
+}
+.steps article {
+  transition: transform .5s var(--pf-ease);
+}
+.steps article:hover { transform: translateY(-6px); }
+
+/* Plans and download cards: project-card lift and sheen */
+.plan-card,
+.download-card,
+.impact-card,
+.teacher-voice blockquote {
+  transition: transform .5s var(--pf-ease), box-shadow .5s var(--pf-ease);
+}
+.plan-card:hover,
+.impact-card:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 30px 60px rgba(0, 0, 0, .10);
+}
+
+/* FAQ: sticky title column */
+.faq-title {
+  position: sticky;
+  top: 120px;
+  align-self: start;
+}
+.faq-list summary {
+  font-size: clamp(16px, 1.6vw, 20px);
+  letter-spacing: -.02em;
+  transition: padding .35s var(--pf-ease);
+}
+.faq-list summary:hover { padding-left: 10px; }
+
+/* Oversized footer wordmark */
+.footer-wordmark {
+  margin: 90px 0 0;
+  font-size: clamp(64px, 11.2vw, 190px);
+  line-height: .8;
+  letter-spacing: -.07em;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--pf-ink);
+  text-align: center;
+  user-select: none;
+  overflow: hidden;
+}
+footer .footer-mark { display: none; }
+
+/* Reveal: slightly larger travel for a more deliberate motion */
+.reveal {
+  transform: translateY(40px);
+  transition: opacity 1s var(--pf-ease), transform 1s var(--pf-ease);
+}
+
+/* Focus: visible for keyboard users */
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--pf-ink);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+@media (max-width: 980px) {
+  .workflow-head,
+  .faq-title { position: static; }
+  .statement { padding-top: 110px; }
+}
+
+@media (max-width: 650px) {
+  .marquee-track { gap: 28px; }
+  .marquee-track span::after { margin-left: 28px; }
+  .footer-wordmark { font-size: 13.5vw; margin-top: 60px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track { animation: none; }
+  .steps article,
+  .plan-card,
+  .impact-card,
+  .steps article b,
+  .faq-list summary { transition: none; }
+  .reveal { transform: none; }
+}

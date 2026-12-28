@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -132,8 +133,14 @@ img.Image _buildOmPage({
 
   for (var i = 0; i < 4; i++) {
     final t = OMrGeometry.markTopLeft(i);
-    _fillRect(im, t[0].round(), t[1].round(), OMrGeometry.markSize.round(),
-        OMrGeometry.markSize.round(), 26);
+    _fillRect(
+      im,
+      t[0].round(),
+      t[1].round(),
+      OMrGeometry.markSize.round(),
+      OMrGeometry.markSize.round(),
+      26,
+    );
   }
 
   for (var no = 1; no <= total; no++) {
@@ -192,16 +199,17 @@ img.Image _buildOmPage({
     final col = (i / geo.perColumn).floor();
     final row = i % geo.perColumn;
     _strokeRect(
-        im,
-        geo.columnX(col).round(),
-        (OMrGeometry.questionsTop +
-                OMrGeometry.boxHeaderH +
-                row * OMrGeometry.rowH)
-            .round(),
-        geo.questionWidth.round(),
-        OMrGeometry.rowH.round(),
-        2,
-        90);
+      im,
+      geo.columnX(col).round(),
+      (OMrGeometry.questionsTop +
+              OMrGeometry.boxHeaderH +
+              row * OMrGeometry.rowH)
+          .round(),
+      geo.questionWidth.round(),
+      OMrGeometry.rowH.round(),
+      2,
+      90,
+    );
   }
   for (final panel in <List<double>>[
     [geo.rollPanelX, geo.rollPanelW],
@@ -242,6 +250,22 @@ img.Image _warp(img.Image page, List<double> h, int pw, int ph) {
   return out;
 }
 
+/// Multiplies a photo's RGB by a left-to-right light falloff (shadow on the
+/// left, full light on the right), like a window or a hand over the sheet.
+void _shadeLeftToRight(img.Image im, double minLight) {
+  final bytes = im.getBytes();
+  final w = im.width;
+  for (var y = 0; y < im.height; y++) {
+    for (var x = 0; x < w; x++) {
+      final f = minLight + (1 - minLight) * (x / (w - 1));
+      final i = (y * w + x) * 4;
+      for (var c = 0; c < 3; c++) {
+        bytes[i + c] = math.min(255, (bytes[i + c] * f).round());
+      }
+    }
+  }
+}
+
 List<Offset> _pageMarks() => [
       OMrGeometry.markCenter(0),
       OMrGeometry.markCenter(1),
@@ -254,11 +278,15 @@ void main() {
   final answers = List<int>.generate(total, (i) => i % 4);
   answers[4] = -1; // q5 blank
   answers[9] = -1; // q10 blank
-  final doubles = {8: [0, 1]}; // q9 double-marked
+  final doubles = {
+    8: [0, 1],
+  }; // q9 double-marked
   answers[8] = -2; // the scanner reports a double-mark as -2
 
-  final expectedKey =
-      List<int>.generate(total, (i) => (i == 4 || i == 9) ? 0 : i % 4);
+  final expectedKey = List<int>.generate(
+    total,
+    (i) => (i == 4 || i == 9) ? 0 : i % 4,
+  );
 
   group('geometry', () {
     test('bubble layout stays sane for every sheet size', () {
@@ -276,13 +304,20 @@ void main() {
         // Adjacent bubbles in a row must not overlap.
         final a = g.questionBubble(1, 0);
         final b = g.questionBubble(1, 1);
-        expect((b.dx - a.dx).abs(),
-            greaterThan(2 * OMrGeometry.bubbleRadiusPx));
+        expect(
+          (b.dx - a.dx).abs(),
+          greaterThan(2 * OMrGeometry.bubbleRadiusPx),
+        );
         // Identity panels below the question grid.
         expect(g.identityTop, greaterThan(g.questionsBottom));
-        expect(g.identityBottom, lessThan(OMrGeometry.pageH - OMrGeometry.margin));
-        expect(g.setTop + OMrGeometry.setH,
-            lessThan(OMrGeometry.pageH - OMrGeometry.margin));
+        expect(
+          g.identityBottom,
+          lessThan(OMrGeometry.pageH - OMrGeometry.margin),
+        );
+        expect(
+          g.setTop + OMrGeometry.setH,
+          lessThan(OMrGeometry.pageH - OMrGeometry.margin),
+        );
       }
     });
 
@@ -291,8 +326,14 @@ void main() {
         final t = OMrGeometry.markTopLeft(i);
         expect(t[0], greaterThanOrEqualTo(0));
         expect(t[1], greaterThanOrEqualTo(0));
-        expect(t[0] + OMrGeometry.markSize, lessThanOrEqualTo(OMrGeometry.pageW));
-        expect(t[1] + OMrGeometry.markSize, lessThanOrEqualTo(OMrGeometry.pageH));
+        expect(
+          t[0] + OMrGeometry.markSize,
+          lessThanOrEqualTo(OMrGeometry.pageW),
+        );
+        expect(
+          t[1] + OMrGeometry.markSize,
+          lessThanOrEqualTo(OMrGeometry.pageH),
+        );
       }
     });
   });
@@ -301,9 +342,7 @@ void main() {
     test('solves a known 4-point transform', () {
       final p = _pageMarks();
       // Simple: scale 0.5 + translate.
-      final q = [
-        for (final m in p) Offset(m.dx * 0.5 + 50, m.dy * 0.5 + 80),
-      ];
+      final q = [for (final m in p) Offset(m.dx * 0.5 + 50, m.dy * 0.5 + 80)];
       final h = OMrScanner.homographyFrom4(p, q);
       expect(h, isNotNull);
       for (var i = 0; i < 4; i++) {
@@ -317,12 +356,13 @@ void main() {
   group('scan (synthetic photo)', () {
     test('upright sheet with mild perspective', () async {
       final page = _buildOmPage(
-          total: total,
-          answers: answers,
-          doubles: doubles,
-          roll: '001234',
-          subject: '109',
-          setOption: 1);
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        subject: '109',
+        setOption: 1,
+      );
       final h = OMrScanner.homographyFrom4(_pageMarks(), [
         const Offset(180, 260), // TL
         const Offset(1440, 200), // TR
@@ -334,6 +374,22 @@ void main() {
 
       final res = await OMrScanner.scan(bytes, total: total);
       expect(res.ok, isTrue, reason: res.error);
+      final correctedAnswers = List<int>.of(res.answers)..[4] = expectedKey[4];
+      final corrected = res.corrected(
+        answers: correctedAnswers,
+        roll: '999999',
+      );
+      expect(corrected.answers[4], expectedKey[4]);
+      expect(res.answers[4], -1);
+      expect(corrected.correctedIndices, [4]);
+      expect(corrected.inks, res.inks);
+      expect(corrected.roll, '999999');
+      expect(
+        OMrScanner.grade(corrected, expectedKey).score,
+        OMrScanner.grade(res, expectedKey).score + 1,
+      );
+      expect(() => res.corrected(answers: [0]), throwsArgumentError);
+
       expect(res.answers, answers);
       expect(res.roll, '001234');
       expect(res.subjectCode, '109');
@@ -349,12 +405,13 @@ void main() {
 
     test('sheet rotated 90° clockwise in a landscape photo', () async {
       final page = _buildOmPage(
-          total: total,
-          answers: answers,
-          doubles: doubles,
-          roll: '001234',
-          subject: '109',
-          setOption: 1);
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        subject: '109',
+        setOption: 1,
+      );
       // Page TL → photo TR, TR → BR, BR → BL, BL → TL. _pageMarks() is in
       // [TL, TR, BL, BR] order, so the list below is [TR, BR, TL, BL]:
       // a cyclic photo order keeps the map an honest rotation (a non-cyclic
@@ -378,12 +435,13 @@ void main() {
 
     test('sheet rotated 180° in a portrait photo', () async {
       final page = _buildOmPage(
-          total: total,
-          answers: answers,
-          doubles: doubles,
-          roll: '001234',
-          subject: '109',
-          setOption: 1);
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        subject: '109',
+        setOption: 1,
+      );
       // Page TL → photo BR, TR → BL, BL → TR, BR → TL.
       final h = OMrScanner.homographyFrom4(_pageMarks(), [
         const Offset(1420, 1930), // page TL → photo BR
@@ -400,6 +458,148 @@ void main() {
       expect(res.roll, '001234');
       expect(res.subjectCode, '109');
       expect(res.setCode, 1);
+    });
+  });
+
+  group('adaptive threshold', () {
+    test('marks a filled bubble in bright light and not a blank one in shade',
+        () {
+      const w = 200, h = 200;
+      final px = Uint8List(w * h);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          px[y * w + x] = (250 - 0.7 * x).round();
+        }
+      }
+      // Filled bubble in the bright left area: ~35% of the paper value.
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final dx = x - 40, dy = y - 100;
+          if (dx * dx + dy * dy <= 36)
+            px[y * w + x] = (px[y * w + x] * 0.35).round();
+        }
+      }
+      final mask = OMrScanner.adaptiveDarkMask(px, w, h);
+      expect(mask[100 * w + 40], 1, reason: 'filled bubble in light');
+      // Blank bubble in the shadowed right area: same luma as its paper.
+      expect(mask[100 * w + 160], 0, reason: 'blank bubble in shadow');
+      // Plain paper stays clear on both sides.
+      expect(mask[100 * w + 100], 0);
+      expect(mask[20 * w + 20], 0);
+    });
+
+    test('synthetic sheet with a strong light falloff still reads exactly',
+        () async {
+      const total = 30;
+      final answers = List<int>.generate(total, (i) => i % 4);
+      answers[4] = -1;
+      final page = _buildOmPage(
+        total: total,
+        answers: answers,
+        roll: '001234',
+        subject: '109',
+        setOption: 1,
+      );
+      final h = OMrScanner.homographyFrom4(_pageMarks(), [
+        const Offset(180, 260),
+        const Offset(1440, 200),
+        const Offset(220, 2010),
+        const Offset(1420, 1930),
+      ])!;
+      final photo = _warp(page, h, 1600, 2200);
+      _shadeLeftToRight(photo, 0.45);
+      final res = await OMrScanner.scan(
+        img.encodeJpg(photo, quality: 92),
+        total: total,
+      );
+      expect(res.ok, isTrue, reason: res.error);
+      expect(res.answers, answers);
+      expect(res.roll, '001234');
+    });
+  });
+
+  group('review flags and digits', () {
+    List<double> row(int d, double v) =>
+        [for (var i = 0; i < 4; i++) i == d ? v : 0.02];
+    List<double> col(int d, double v) =>
+        [for (var i = 0; i < 10; i++) i == d ? v : 0.02];
+
+    test('clear mark is answered and not flagged', () {
+      final c = OMrScanner.classifyRow(row(0, 0.9));
+      expect(c.answer, 0);
+      expect(c.review, isFalse);
+    });
+
+    test('blank row is not flagged', () {
+      final c = OMrScanner.classifyRow([0.05, 0.04, 0.03, 0.02]);
+      expect(c.answer, -1);
+      expect(c.review, isFalse);
+    });
+
+    test('faint top option is blank and flagged for review', () {
+      final c = OMrScanner.classifyRow([0.30, 0.05, 0.02, 0.0]);
+      expect(c.answer, -1);
+      expect(c.review, isTrue);
+    });
+
+    test('near-tie with the runner-up is blank and flagged', () {
+      final c = OMrScanner.classifyRow([0.50, 0.40, 0.02, 0.0]);
+      expect(c.answer, -1);
+      expect(c.review, isTrue);
+    });
+
+    test('runner-up close to the fill level keeps the answer but is flagged',
+        () {
+      final c = OMrScanner.classifyRow([0.80, 0.38, 0.02, 0.0]);
+      expect(c.answer, 0);
+      expect(c.review, isTrue);
+    });
+
+    test('solid double-mark stays -2 and is not flagged', () {
+      final c = OMrScanner.classifyRow([0.80, 0.60, 0.02, 0.0]);
+      expect(c.answer, -2);
+      expect(c.review, isFalse);
+    });
+
+    test('faint middle digit reads as ? and never as 0', () {
+      final digits = OMrScanner.composeDigits([
+        col(1, 0.9),
+        col(3, 0.30), // faint middle column
+        col(5, 0.9),
+      ]);
+      expect(digits, '1?5');
+    });
+
+    test('blank middle digit reads as ?, not 0', () {
+      final digits = OMrScanner.composeDigits([
+        col(1, 0.9),
+        col(0, 0.02),
+        col(5, 0.9),
+      ]);
+      expect(digits, '1?5');
+    });
+
+    test('leading blank columns read as 0 and an ambiguous trailing digit as ?',
+        () {
+      expect(
+        OMrScanner.composeDigits([col(0, 0.02), col(4, 0.9), col(2, 0.9)]),
+        '042',
+      );
+      // 2 and 7 both dark, within digitMargin of each other: unreadable.
+      final ambiguous = List<double>.filled(10, 0.02)
+        ..[2] = 0.6
+        ..[7] = 0.55;
+      expect(
+        OMrScanner.composeDigits([col(0, 0.02), col(4, 0.9), ambiguous]),
+        '04?',
+      );
+    });
+
+    test('a panel with no readable digit is all ?, never 000000', () {
+      expect(
+        OMrScanner.composeDigits([for (var i = 0; i < 6; i++) col(0, 0.02)]),
+        '??????',
+      );
     });
   });
 }

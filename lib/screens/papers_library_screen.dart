@@ -3,16 +3,24 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../widgets/app_icon.dart';
+import '../widgets/motion_policy.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../models/subject_info.dart';
 import '../services/paper_library.dart';
+import '../services/subscription_guard.dart';
+import '../models/subscription_entitlement.dart';
 import '../widgets/problem_dialog.dart';
 import '../theme/app_theme.dart';
+import '../theme/design_tokens.dart';
 import '../widgets/glass_card.dart';
 import 'omr_scanner_screen.dart';
+import 'saved_paper_screen.dart';
+import 'paper_editor_screen.dart';
 
 /// Question Papers — two lists:
 ///  • Saved: papers saved from the in-app builder (with their answer keys) —
@@ -27,8 +35,7 @@ class PapersLibraryScreen extends StatefulWidget {
 }
 
 class _PapersLibraryScreenState extends State<PapersLibraryScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final TabController _tabs;
+    with WidgetsBindingObserver {
   List<PaperEntry> _entries = const [];
   List<SavedPaper> _saved = const [];
   bool _loading = true;
@@ -38,15 +45,13 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _tabs = TabController(length: 2, vsync: this);
-    _reload();
+    _initializeLibrary();
     _maybeNudgeAutoSave();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _tabs.dispose();
     super.dispose();
   }
 
@@ -58,35 +63,54 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
       _awaitingPermission = false;
       PaperBackup.permissionGranted().then((granted) {
         if (granted && mounted) {
-          _snack('Done — an extra copy now also lives in '
-              'Download/TutorsDesk and survives uninstalling the app.');
+          _snack(
+            'Done — your papers are now also copied to '
+            'Download/TutorsDesk, which survives uninstalling the app.',
+          );
         }
       });
     }
   }
 
+  Future<void> _initializeLibrary() async {
+    // Startup already performs this restore, but doing it at the library
+    // boundary as well makes direct/deep-linked entry self-healing.
+    await PaperBackup.tryAutoRestore();
+    await _reload();
+  }
+
   Future<void> _reload() async {
-    final all = await PaperLibrary.loadEntries();
-    final saved = await PaperLibrary.loadSavedPapers();
-    if (mounted) {
-      setState(() {
-        // The Added tab lists photo/PDF uploads only; saved papers live in
-        // their own tab (with answer keys) and feed the OMR scanner.
-        _entries = all.where((e) => e.kind != 'saved').toList();
-        _saved = saved;
-        _loading = false;
-      });
-    }
+    // These indexes are independent local files; reading them concurrently
+    // avoids serial disk waits on larger libraries.
+    final results = await Future.wait<Object>([
+      PaperLibrary.loadEntries(),
+      PaperLibrary.loadSavedPapers(),
+    ]);
+    final all = results[0] as List<PaperEntry>;
+    final saved = results[1] as List<SavedPaper>;
+    if (!mounted) return;
+    setState(() {
+      // The Added tab lists photo/PDF uploads only; saved papers live in
+      // their own tab (with answer keys) and feed the OMR scanner.
+      _entries = all.where((e) => e.kind != 'saved').toList();
+      _saved = saved;
+      _loading = false;
+    });
   }
 
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
+
   /// The standard red, animated problem dialog — every error the user must
   /// act on uses this (never a plain snackbar).
   Future<void> _problem(String title, String message, {String? detail}) =>
-      showProblemDialog(context, title: title, message: message, detail: detail);
-
+      showProblemDialog(
+        context,
+        title: title,
+        message: message,
+        detail: detail,
+      );
 
   // ── Auto-save (one-time nudge) ──────────────────────────────────
   // Android deletes the app's private folder on uninstall. With the one-time
@@ -138,6 +162,9 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   /// Opens the OMR scanner with this paper's answer key pre-loaded — the
   /// teacher does not have to fill the key manually.
   Future<void> _scanWith(SavedPaper p) async {
+    if (!await SubscriptionGuard.require(context, PremiumFeature.omrScanner)) {
+      return;
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -156,20 +183,27 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     showDialog(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Answer key — ${p.title}',
-            overflow: TextOverflow.ellipsis),
+        title: Text('Answer key — ${p.title}', overflow: TextOverflow.ellipsis),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(spacing: 12, runSpacing: 6, children: [
-                  for (var i = 0; i < p.key.length; i++)
-                    Text('${i + 1}. ${letters[p.key[i] % 4]}',
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  children: [
+                    for (var i = 0; i < p.key.length; i++)
+                      Text(
+                        '${i + 1}. ${letters[p.key[i] % 4]}',
                         style: const TextStyle(
-                            fontSize: 13.5, fontWeight: FontWeight.w700)),
-                ]),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                  ],
+                ),
                 if (p.questions.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   const Divider(height: 16),
@@ -178,10 +212,12 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
                       i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 5),
-                      child: Text('${i + 1}. ${p.questions[i].text}',
-                          style: const TextStyle(fontSize: 12),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis),
+                      child: Text(
+                        '${i + 1}. ${p.questions[i].text}',
+                        style: const TextStyle(fontSize: 12),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
               ],
@@ -190,7 +226,9 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('Close')),
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Close'),
+          ),
         ],
       ),
     );
@@ -204,11 +242,13 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
         content: Text('"${p.title}" and its answer key will be removed.'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Delete')),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
         ],
       ),
     );
@@ -221,105 +261,155 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     return GlassCard(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
-      child: Row(children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: AppTheme.primary.withOpacity(.10),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppTheme.primary.withOpacity(.35)),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: AppColors.science.withOpacity(.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.science.withOpacity(.35)),
+            ),
+            child: const AppDuotoneIcon(
+              PhosphorIcons.keyDuotone,
+              color: AppColors.science,
+              secondaryColor: AppColors.secondary,
+              size: 22,
+            ),
           ),
-          child: const Icon(Icons.key_rounded,
-              color: AppTheme.primary, size: 22),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(p.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Wrap(spacing: 6, runSpacing: 4, children: [
-            _pill(p.subject),
-            _pill('${p.total} questions'),
-            if (p.setCode.isNotEmpty && p.setCode != '—')
-              _pill('Set ${p.setCode}'),
-            if (p.subjectCode.isNotEmpty) _pill(p.subjectCode),
-          ]),
-          const SizedBox(height: 4),
-          Text(_date(p.createdAt),
-              style: const TextStyle(fontSize: 10.5, color: AppTheme.muted)),
-        ])),
-        Column(
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  p.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _pill(p.subject),
+                    _pill('${p.total} questions'),
+                    if (p.setCode.isNotEmpty && p.setCode != '—')
+                      _pill('Set ${p.setCode}'),
+                    if (p.subjectCode.isNotEmpty) _pill(p.subjectCode),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _date(p.createdAt),
+                  style: const TextStyle(fontSize: 10.5, color: AppTheme.muted),
+                ),
+              ],
+            ),
+          ),
+          Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _iconBtn(Icons.qr_code_scanner_rounded, 'Scan OMR',
-                  () => _scanWith(p)),
-              _iconBtn(Icons.key_rounded, 'View answers', () => _showKey(p)),
+              _iconBtn(
+                PhosphorIcons.qrCodeDuotone,
+                'Scan OMR',
+                () => _scanWith(p),
+              ),
+              _iconBtn(
+                PhosphorIcons.keyDuotone,
+                'View answers',
+                () => _showKey(p),
+              ),
               if (p.pages > 0)
-                _iconBtn(Icons.description_rounded, 'View paper',
-                    () => _viewSaved(p)),
-              _iconBtn(Icons.delete_outline_rounded, 'Delete',
-                  () => _deleteSaved(p), color: AppTheme.danger),
-            ]),
-      ]),
+                _iconBtn(
+                  PhosphorIcons.fileTextDuotone,
+                  'View paper',
+                  () => _viewSaved(p),
+                ),
+              _iconBtn(
+                PhosphorIcons.trashDuotone,
+                'Delete',
+                () => _deleteSaved(p),
+                color: AppTheme.danger,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   /// Opens a saved builder paper's rendered pages in the same full-screen
   /// viewer the Added tab uses (tap to zoom, swipe to turn pages).
   Future<void> _viewSaved(SavedPaper p) async {
-    final thumbs = <Uint8List>[];
-    for (var i = 1; i <= p.pages; i++) {
-      final b = await PaperLibrary.pageBytes(p.id, i);
-      if (b != null) thumbs.add(b);
-    }
-    if (thumbs.isEmpty) {
-      await _problem('Pages not found', 'The stored pages for this paper could not be found.');
-      return;
-    }
-    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
-          builder: (_) => _PaperViewer(title: p.title, pages: thumbs)),
+        builder: (_) => SavedPaperScreen(
+          entry: PaperEntry(
+            id: p.id,
+            title: p.title,
+            subject: p.subject,
+            year: '',
+            kind: 'saved',
+            pages: p.pages,
+            createdAt: p.createdAt,
+          ),
+        ),
+      ),
     );
   }
 
   Widget _savedTab() {
     if (_loading) {
       return const Center(
-          child: CircularProgressIndicator(color: AppTheme.primary));
+        child: CircularProgressIndicator(color: AppColors.science),
+      );
     }
     if (_saved.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.bookmarks_rounded,
-                size: 54, color: AppTheme.primary),
-            const SizedBox(height: 14),
-            const Text('No saved papers yet',
-                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 6),
-            const Text(
-              'Generate a paper (Chapter-wise / Full Model Test / Custom)\n'
-              'and tap "Save paper" — its answer key is kept here so the\n'
-              'OMR Scanner grades sheets without retyping the key.',
-              textAlign: TextAlign.center,
-              style:
-                  TextStyle(fontSize: 12.5, color: AppTheme.muted, height: 1.5),
-            ),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppDuotoneIcon(
+                PhosphorIcons.bookmarksSimpleDuotone,
+                size: 54,
+                color: AppColors.science,
+                secondaryColor: AppColors.secondary,
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'No saved papers yet',
+                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Generate a paper (Chapter-wise / Full Model Test / Custom)\n'
+                'and tap "Save paper" — its answer key is kept here so the\n'
+                'OMR Scanner grades sheets without retyping the key.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: AppTheme.muted,
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(
-          parent: BouncingScrollPhysics()),
+        parent: BouncingScrollPhysics(),
+      ),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 90),
       itemCount: _saved.length,
       itemBuilder: (context, i) => _savedCard(_saved[i]),
@@ -344,43 +434,57 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
           content: SingleChildScrollView(
             child: Form(
               key: formKey,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextFormField(
-                  controller: titleCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'শিরোনাম (যেমন: মডেল পরীক্ষা ১ — গণিত)'),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Enter a title' : null,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: subject,
-                  decoration: const InputDecoration(labelText: 'বিষয়'),
-                  items: [...allSubjects.map((s) => s.bengaliName), other]
-                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                      .toList(),
-                  onChanged: (v) => setDialog(() => subject = v ?? subject),
-                ),
-                if (subject == other) ...[
-                  const SizedBox(height: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   TextFormField(
-                    controller: otherSubjectCtrl,
-                    decoration: const InputDecoration(labelText: 'বিষয়ের নাম'),
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'শিরোনাম (যেমন: মডেল পরীক্ষা ১ — গণিত)',
+                    ),
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Enter a title'
+                        : null,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: subject,
+                    decoration: const InputDecoration(labelText: 'বিষয়'),
+                    items: [...allSubjects.map((s) => s.bengaliName), other]
+                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                        .toList(),
+                    onChanged: (v) => setDialog(() => subject = v ?? subject),
+                  ),
+                  if (subject == other) ...[
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: otherSubjectCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'বিষয়ের নাম',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: yearCtrl,
+                    decoration: const InputDecoration(labelText: 'বছর'),
                   ),
                 ],
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: yearCtrl,
-                  decoration: const InputDecoration(labelText: 'বছর'),
-                ),
-              ]),
+              ),
             ),
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Cancel'),
+            ),
             FilledButton.icon(
-              icon: const Icon(Icons.photo_camera_rounded, size: 18),
+              icon: const AppDuotoneIcon(
+                PhosphorIcons.cameraDuotone,
+                color: AppColors.onColor,
+                secondaryColor: AppColors.light,
+                size: 18,
+              ),
               label: const Text('From photos'),
               onPressed: () async {
                 if (!formKey.currentState!.validate()) return;
@@ -397,7 +501,12 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
               },
             ),
             FilledButton.icon(
-              icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
+              icon: const AppDuotoneIcon(
+                PhosphorIcons.filePdfDuotone,
+                color: AppColors.onColor,
+                secondaryColor: AppColors.light,
+                size: 18,
+              ),
               label: const Text('From PDF'),
               onPressed: () async {
                 if (!formKey.currentState!.validate()) return;
@@ -426,17 +535,22 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   }) async {
     try {
       setState(() => _busyAdd = true);
-      final picked =
-          await ImagePicker().pickMultiImage(imageQuality: 90, maxWidth: 4096);
+      final picked = await ImagePicker().pickMultiImage(
+        imageQuality: 90,
+        maxWidth: 4096,
+      );
       if (picked.isEmpty) return;
       final bytes = <Uint8List>[];
       for (final f in picked) {
         bytes.add(await f.readAsBytes());
       }
       await PaperLibrary.addFromImages(
-          title: title, subject: subject, year: year, pages: bytes);
+        title: title,
+        subject: subject,
+        year: year,
+        pages: bytes,
+      );
       _snack('${bytes.length}-page paper added.');
-      _tabs.animateTo(1);
       await _reload();
     } catch (e) {
       await _problem('Could not add paper', '$e');
@@ -459,14 +573,20 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
       if (result == null || result.files.isEmpty) return;
       final path = result.files.single.path;
       if (path == null) {
-        await _problem('PDF not found', 'The stored PDF for this paper could not be found.');
+        await _problem(
+          'PDF not found',
+          'The stored PDF for this paper could not be found.',
+        );
         return;
       }
       final bytes = await File(path).readAsBytes();
       await PaperLibrary.addFromPdf(
-          title: title, subject: subject, year: year, bytes: bytes);
+        title: title,
+        subject: subject,
+        year: year,
+        bytes: bytes,
+      );
       _snack('PDF paper added.');
-      _tabs.animateTo(1);
       await _reload();
     } catch (e) {
       await _problem('Could not add paper', '$e');
@@ -476,32 +596,9 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   }
 
   Future<void> _view(PaperEntry e) async {
-    if (e.kind == 'pdf') {
-      final bytes = await PaperLibrary.pdfBytes(e.id);
-      if (bytes == null) {
-        await _problem('PDF not found', 'The stored PDF for this paper could not be found.');
-        return;
-      }
-      if (!mounted) return;
-      // printing 5.x-এর প্রিভিউ ডায়ালগই PDF ভিউয়ার হিসেবে কাজ করে —
-      // zoom/pan করা যায়, সেখান থেকেই ছাপানোও যায়।
-      await Printing.layoutPdf(onLayout: (format) async => bytes);
-      return;
-    }
-    final thumbs = <Uint8List>[];
-    for (var i = 1; i <= e.pages; i++) {
-      final b = await PaperLibrary.pageBytes(e.id, i);
-      if (b != null) thumbs.add(b);
-    }
-    if (thumbs.isEmpty) {
-      await _problem('Pages not found', 'The stored pages for this paper could not be found.');
-      return;
-    }
-    if (!mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute(
-          builder: (_) => _PaperViewer(title: e.title, pages: thumbs)),
+      MaterialPageRoute(builder: (_) => SavedPaperScreen(entry: e)),
     );
   }
 
@@ -529,11 +626,13 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
         content: Text('"${e.title}" will be permanently deleted.'),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Delete')),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
         ],
       ),
     );
@@ -547,49 +646,31 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Question Papers')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _busyAdd ? null : _addDialog,
-        icon: const Icon(Icons.add_photo_alternate_rounded),
-        label: const Text('Add'),
-      ),
-      body: SafeArea(
-        child: Column(children: [
-          TabBar(
-            controller: _tabs,
-            tabs: const [
-              Tab(text: 'Saved'),
-              Tab(text: 'Added'),
-            ],
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                _savedTab(),
-                RefreshIndicator(
-                  color: AppTheme.primary,
-                  onRefresh: _reload,
-                  child: _loading
-                      ? const Center(
-                          child: CircularProgressIndicator(
-                              color: AppTheme.primary))
-                      : _entries.isEmpty
-                          ? _empty()
-                          : ListView.builder(
-                              physics: const AlwaysScrollableScrollPhysics(
-                                  parent: BouncingScrollPhysics()),
-                              padding:
-                                  const EdgeInsets.fromLTRB(16, 10, 16, 90),
-                              itemCount: _entries.length,
-                              itemBuilder: (context, i) => _card(_entries[i]),
-                            ),
+      appBar: AppBar(
+        title: const Text('Question Papers'),
+        actions: [
+          IconButton(
+            tooltip: 'Paper editor',
+            icon: const AppIcon(PhosphorIcons.notePencil),
+            onPressed: () async {
+              // Professional-only: the guard explains the lock for other plans.
+              final allowed = await SubscriptionGuard.require(
+                context,
+                PremiumFeature.paperEditor,
+                title: 'Question Paper Editor',
+              );
+              if (!allowed || !context.mounted) return;
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const PaperEditorListScreen(),
                 ),
-              ],
-            ),
+              );
+            },
           ),
-        ]),
+        ],
       ),
+      body: SafeArea(child: _savedTab()),
     );
   }
 
@@ -597,21 +678,33 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.photo_library_rounded,
-              size: 54, color: AppTheme.primary),
-          const SizedBox(height: 14),
-          const Text('এখনো কোনো প্রশ্নপত্র যোগ হয়নি',
-              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 6),
-          const Text(
-            'Add your own board/model papers as photos or PDF —\n'
-            'view, print or share them inside the app.',
-            textAlign: TextAlign.center,
-            style:
-                TextStyle(fontSize: 12.5, color: AppTheme.muted, height: 1.5),
-          ),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const AppDuotoneIcon(
+              PhosphorIcons.imagesDuotone,
+              size: 54,
+              color: AppColors.science,
+              secondaryColor: AppColors.secondary,
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'এখনো কোনো প্রশ্নপত্র যোগ হয়নি',
+              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Add your own board/model papers as photos or PDF —\n'
+              'view, print or share them inside the app.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.muted,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -620,41 +713,57 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     return GlassCard(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
-      child: Row(children: [
-        SizedBox(
-          width: 64,
-          height: 82,
-          child: _thumb(e),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(e.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          Wrap(spacing: 6, runSpacing: 4, children: [
-            _pill(e.subject),
-            if (e.year.isNotEmpty) _pill(e.year),
-            _pill('${e.kindLabel} • ${e.pages} পৃষ্ঠা'),
-          ]),
-          const SizedBox(height: 4),
-          Text(_date(e.createdAt),
-              style: const TextStyle(fontSize: 10.5, color: AppTheme.muted)),
-        ])),
-        Column(
+      child: Row(
+        children: [
+          SizedBox(width: 64, height: 82, child: _thumb(e)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  e.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _pill(e.subject),
+                    if (e.year.isNotEmpty) _pill(e.year),
+                    _pill('${e.kindLabel} • ${e.pages} পৃষ্ঠা'),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _date(e.createdAt),
+                  style: const TextStyle(fontSize: 10.5, color: AppTheme.muted),
+                ),
+              ],
+            ),
+          ),
+          Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _iconBtn(Icons.visibility_rounded, 'View', () => _view(e)),
-              _iconBtn(Icons.print_rounded, 'Print', () => _print(e)),
-              _iconBtn(Icons.share_rounded, 'Share', () => _share(e)),
-              _iconBtn(Icons.delete_outline_rounded, 'Delete', () => _delete(e),
-                  color: AppTheme.danger),
-            ]),
-      ]),
+              _iconBtn(PhosphorIcons.eyeDuotone, 'View', () => _view(e)),
+              _iconBtn(PhosphorIcons.printerDuotone, 'Print', () => _print(e)),
+              _iconBtn(PhosphorIcons.shareDuotone, 'Share', () => _share(e)),
+              _iconBtn(
+                PhosphorIcons.trashDuotone,
+                'Delete',
+                () => _delete(e),
+                color: AppTheme.danger,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -675,8 +784,12 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: AppTheme.border),
           ),
-          child: const Icon(Icons.picture_as_pdf_rounded,
-              color: AppTheme.primary, size: 26),
+          child: const AppDuotoneIcon(
+            PhosphorIcons.filePdfDuotone,
+            color: AppColors.science,
+            secondaryColor: AppColors.secondary,
+            size: 26,
+          ),
         );
       },
     );
@@ -685,26 +798,38 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   Widget _pill(String text) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
         decoration: BoxDecoration(
-          color: AppTheme.primary.withOpacity(.08),
+          color: AppColors.science.withOpacity(.08),
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppTheme.primary.withOpacity(.25)),
+          border: Border.all(color: AppColors.science.withOpacity(.25)),
         ),
-        child: Text(text,
-            style: const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.primaryDark)),
+        child: Text(
+          text,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: AppColors.science,
+          ),
+        ),
       );
 
-  Widget _iconBtn(IconData icon, String label, VoidCallback onTap,
-          {Color? color}) =>
+  Widget _iconBtn(
+    PhosphorDuotoneIconData icon,
+    String label,
+    VoidCallback onTap, {
+    Color? color,
+  }) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Tooltip(
           message: label,
           child: IconButton(
             visualDensity: VisualDensity.compact,
-            icon: Icon(icon, size: 19, color: color ?? AppTheme.primary),
+            icon: AppDuotoneIcon(
+              icon,
+              size: 19,
+              color: color ?? AppColors.science,
+              secondaryColor: AppColors.secondary,
+            ),
             onPressed: onTap,
           ),
         ),
@@ -715,45 +840,3 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
 }
 
 /// Full-screen page pager for photo papers.
-class _PaperViewer extends StatefulWidget {
-  final String title;
-  final List<Uint8List> pages;
-  const _PaperViewer({required this.title, required this.pages});
-
-  @override
-  State<_PaperViewer> createState() => _PaperViewerState();
-}
-
-class _PaperViewerState extends State<_PaperViewer> {
-  final PageController _ctrl = PageController();
-  int _page = 0;
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title, overflow: TextOverflow.ellipsis),
-        actions: [
-          Text('${_page + 1}/${widget.pages.length}',
-              style: const TextStyle(fontWeight: FontWeight.w800)),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: PageView.builder(
-        controller: _ctrl,
-        itemCount: widget.pages.length,
-        onPageChanged: (i) => setState(() => _page = i),
-        itemBuilder: (context, i) => Padding(
-          padding: const EdgeInsets.all(8),
-          child: Image.memory(widget.pages[i], fit: BoxFit.contain),
-        ),
-      ),
-    );
-  }
-}

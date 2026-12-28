@@ -16,29 +16,32 @@ void main() {
   setUpAll(BankFixture.ensureLoaded);
 
   group('Export integrity', () {
-    test('the bank holds exactly 5,279 questions', () {
-      expect(allMCQs.length, 3500, reason: 'MCQ count changed');
+    test('the bank holds exactly 6,178 questions', () {
+      expect(allMCQs.length, 4399, reason: 'MCQ count changed');
       expect(allSAQs.length, 1120, reason: 'SAQ count changed');
       expect(allCQs.length, 659, reason: 'CQ count changed');
-      expect(allMCQs.length + allSAQs.length + allCQs.length, 5279);
+      expect(allMCQs.length + allSAQs.length + allCQs.length, 6178);
     });
 
     test('the manifest agrees with the files on disk', () {
-      final manifest = json.decode(
-        File('assets/questions/manifest.json').readAsStringSync(),
-      ) as Map<String, dynamic>;
+      final manifest =
+          json.decode(File('assets/questions/manifest.json').readAsStringSync())
+              as Map<String, dynamic>;
 
       var counted = 0;
       for (final name in (manifest['files'] as List).cast<String>()) {
         final file = File('assets/questions/$name');
         expect(file.existsSync(), isTrue, reason: '$name is missing');
         final rows = json.decode(file.readAsStringSync()) as List;
-        expect(rows.length, manifest['counts'][name],
-            reason: '$name count disagrees with the manifest');
+        expect(
+          rows.length,
+          manifest['counts'][name],
+          reason: '$name count disagrees with the manifest',
+        );
         counted += rows.length;
       }
       expect(counted, manifest['total']);
-      expect(counted, 5279);
+      expect(counted, 6178);
     });
 
     test('every id is unique across the whole bank', () {
@@ -50,7 +53,7 @@ void main() {
       ]) {
         expect(ids.add(id), isTrue, reason: 'duplicate id $id');
       }
-      expect(ids.length, 5279);
+      expect(ids.length, 6178);
     });
 
     test('no question lost its text, subject or chapter', () {
@@ -85,8 +88,11 @@ void main() {
       final schemes = allCQs.map((q) => q.marks.join('/')).toSet();
       expect(schemes, contains('1/2/3/4'));
       expect(schemes, contains('2/4/4'));
-      expect(allCQs.where((q) => q.marks.join('/') == '2/4/4').length, 170,
-          reason: 'the general_math CQ mark scheme changed');
+      expect(
+        allCQs.where((q) => q.marks.join('/') == '2/4/4').length,
+        170,
+        reason: 'the general_math CQ mark scheme changed',
+      );
       for (final q in allCQs) {
         expect(q.marks, isNotEmpty, reason: q.id);
       }
@@ -97,7 +103,7 @@ void main() {
         ...allMCQs.where((q) => q.figure != null).map((q) => q.figure!),
         ...allCQs.where((q) => q.figure != null).map((q) => q.figure!),
       ];
-      
+
       for (final f in withFigures) {
         expect(f.headers, isNotEmpty);
       }
@@ -109,17 +115,22 @@ void main() {
     test('sources are preserved, not flattened to the default', () {
       final sources = allMCQs.map((q) => q.source).toSet();
       expect(sources, contains(QuestionSource.board));
-      expect(sources.length, greaterThan(1),
-          reason: 'every question came back as the same source');
+      expect(
+        sources.length,
+        greaterThan(1),
+        reason: 'every question came back as the same source',
+      );
       expect(allMCQs.where((q) => q.sourceLabel != null), isNotEmpty);
     });
 
     test('Bengali text is intact, not mojibake', () {
       final bengali = RegExp(r'[\u0980-\u09FF]');
       final sample = allMCQs.take(500);
-      expect(sample.where((q) => bengali.hasMatch(q.questionText)).length,
-          greaterThan(400),
-          reason: 'Bengali characters did not survive the export');
+      expect(
+        sample.where((q) => bengali.hasMatch(q.questionText)).length,
+        greaterThan(400),
+        reason: 'Bengali characters did not survive the export',
+      );
       for (final q in allMCQs.take(2000)) {
         expect(q.questionText.contains('\uFFFD'), isFalse, reason: q.id);
       }
@@ -139,16 +150,23 @@ void main() {
         'lib/data/bgs/bgs_mcqs.dart',
       ];
       for (final path in removed) {
-        expect(File(path).existsSync(), isFalse,
-            reason: '$path should have been migrated to JSON');
+        expect(
+          File(path).existsSync(),
+          isFalse,
+          reason: '$path should have been migrated to JSON',
+        );
       }
     });
 
     test('questions_data.dart is now small', () {
-      final lines =
-          File('lib/data/questions_data.dart').readAsLinesSync().length;
-      expect(lines, lessThan(200),
-          reason: 'it used to be 7,108 lines; the bank should be in JSON');
+      final lines = File(
+        'lib/data/questions_data.dart',
+      ).readAsLinesSync().length;
+      expect(
+        lines,
+        lessThan(200),
+        reason: 'it used to be 7,108 lines; the bank should be in JSON',
+      );
     });
   });
 }

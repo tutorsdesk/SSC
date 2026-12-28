@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://tutorsdesk.github.io/SSC/sitemap.xml

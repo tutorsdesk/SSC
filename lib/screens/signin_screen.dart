@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import '../widgets/offline_banner.dart';
+import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../services/auth_service.dart';
-import '../widgets/animations.dart';
+import '../widgets/aurora_ribbons.dart';
 import '../widgets/auth_widgets.dart';
 import '../widgets/glass_card.dart';
 import 'root_gate.dart';
 import 'signup_screen.dart';
+import '../widgets/app_icon.dart';
 
 /// Sign in — email + password.
 ///
@@ -39,6 +42,7 @@ class _SignInScreenState extends State<SignInScreen> {
 
   Future<void> _signIn() async {
     FocusScope.of(context).unfocus();
+    if (!requireOnline(context, 'Sign-in')) return;
     setState(() {
       _busy = true;
       _err = null;
@@ -52,7 +56,7 @@ class _SignInScreenState extends State<SignInScreen> {
       // Every Tutor's Desk account is a tutor account; make sure the
       // row exists so returning users are never blocked by a missing profile.
       await AuthService.ensureTeacherProfile();
-      await AuthService.syncProFromServer();
+      await AuthService.refreshSubscription();
       if (!mounted) return;
       RootGate.restart(context);
     } catch (e) {
@@ -65,7 +69,9 @@ class _SignInScreenState extends State<SignInScreen> {
   Future<void> _forgotPassword() async {
     final email = _emailCtrl.text.trim();
     if (email.isEmpty) {
-      setState(() => _err = 'Type your email first, then tap "Forgot password".');
+      setState(
+        () => _err = 'Type your email first, then tap "Forgot password".',
+      );
       return;
     }
     setState(() {
@@ -76,8 +82,9 @@ class _SignInScreenState extends State<SignInScreen> {
     try {
       await AuthService.sendPasswordReset(email);
       if (mounted) {
-        setState(() =>
-            _msg = 'Password reset link sent to $email — check your inbox.');
+        setState(
+          () => _msg = 'Password reset link sent to $email — check your inbox.',
+        );
       }
     } catch (e) {
       if (mounted) setState(() => _err = AuthService.friendlyError(e));
@@ -88,101 +95,120 @@ class _SignInScreenState extends State<SignInScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Sign In')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
-          children: Stagger.list([
-            const AuthHero(
-              icon: Icons.login_rounded,
-              title: 'Welcome back',
-              subtitle:
-                  'Sign in with the email and password you chose when you created your tutor account.',
-            ),
-            const SizedBox(height: 18),
-            GlassCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SectionTitle(
-                    title: 'Your details',
-                    icon: Icons.alternate_email_rounded,
-                  ),
-                  TextField(
-                    controller: _emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                    autofillHints: const [AutofillHints.username],
-                    onSubmitted: (_) => _passFocus.requestFocus(),
-                    decoration: const InputDecoration(
-                      labelText: 'Email',
-                      hintText: 'you@example.com',
-                      prefixIcon: Icon(Icons.alternate_email_rounded),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _passCtrl,
-                    focusNode: _passFocus,
-                    obscureText: _obscure,
-                    textInputAction: TextInputAction.done,
-                    autofillHints: const [AutofillHints.password],
-                    onSubmitted: (_) => _busy ? null : _signIn(),
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outline_rounded),
-                      suffixIcon: IconButton(
-                        tooltip: _obscure ? 'Show password' : 'Hide password',
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                        icon: Icon(_obscure
-                            ? Icons.visibility_rounded
-                            : Icons.visibility_off_rounded),
+    final inset = ((MediaQuery.sizeOf(context).width - 620) / 2)
+        .clamp(18.0, double.infinity)
+        .toDouble();
+    // The front door is the one screen that should feel like an arrival, so it
+    // gets the ribbons. The scaffold is transparent, so this sits behind the
+    // form rather than replacing the workspace paper.
+    return AutofillGroup(
+      child: AuroraRibbons(
+        enabled: true,
+        opacity: .5,
+        child: Scaffold(
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+          ),
+          body: SafeArea(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(inset, 12, inset, 28),
+              // Keep the sign-in surface static. Entrance transforms on a
+              // live form make keyboard/focus changes look like shaking.
+              children: [
+                const DeskWelcome(),
+                const SizedBox(height: 18),
+                GlassCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionTitle(
+                        title: 'Your details',
+                        icon: 'User-Identifier-Card',
                       ),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: _busy ? null : _forgotPassword,
-                      child: const Text('Forgot password?'),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  SubmitButton(
-                    busy: _busy,
-                    icon: Icons.login_rounded,
-                    label: 'Sign In',
-                    onPressed: _busy ? null : _signIn,
-                  ),
-                ],
-              ),
-            ),
-            if (_msg != null) ...[
-              const SizedBox(height: 14),
-              InfoBanner.success(_msg!),
-            ],
-            if (_err != null) ...[
-              const SizedBox(height: 14),
-              InfoBanner.error(_err!),
-            ],
-            const SizedBox(height: 20),
-            Center(
-              child: TextButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => Navigator.pushReplacement(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => SignUpScreen(
-                                prefillEmail: _emailCtrl.text.trim()),
+                      TextField(
+                        controller: _emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.username],
+                        onSubmitted: (_) => _passFocus.requestFocus(),
+                        decoration: const InputDecoration(
+                          labelText: 'Email',
+                          hintText: 'you@example.com',
+                          prefixIcon: AppIcon(PhosphorIcons.at, size: 22),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _passCtrl,
+                        focusNode: _passFocus,
+                        obscureText: _obscure,
+                        textInputAction: TextInputAction.done,
+                        autofillHints: const [AutofillHints.password],
+                        onSubmitted: (_) => _busy ? null : _signIn(),
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          prefixIcon:
+                              const AppIcon(PhosphorIcons.lock, size: 22),
+                          suffixIcon: IconButton(
+                            tooltip:
+                                _obscure ? 'Show password' : 'Hide password',
+                            onPressed: () =>
+                                setState(() => _obscure = !_obscure),
+                            icon: AppIcon(
+                              _obscure
+                                  ? PhosphorIcons.eye
+                                  : PhosphorIcons.eyeSlash,
+                            ),
                           ),
                         ),
-                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                label: const Text('No account yet? Create one'),
-              ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: _busy ? null : _forgotPassword,
+                          child: const Text('Forgot password?'),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SubmitButton(
+                        busy: _busy,
+                        icon: PhosphorIcons.signIn,
+                        label: 'Sign In',
+                        onPressed: _busy ? null : _signIn,
+                      ),
+                    ],
+                  ),
+                ),
+                if (_msg != null) ...[
+                  const SizedBox(height: 14),
+                  InfoBanner.success(_msg!),
+                ],
+                if (_err != null) ...[
+                  const SizedBox(height: 14),
+                  InfoBanner.error(_err!),
+                ],
+                const SizedBox(height: 20),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => Navigator.pushReplacement(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => SignUpScreen(
+                                  prefillEmail: _emailCtrl.text.trim(),
+                                ),
+                              ),
+                            ),
+                    icon: const AppIcon(PhosphorIcons.userPlus, size: 18),
+                    label: const Text('No account yet? Create one'),
+                  ),
+                ),
+              ],
             ),
-          ]),
+          ),
         ),
       ),
     );

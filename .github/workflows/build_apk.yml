@@ -1,19 +1,141 @@
-name: Build APK
+name: App checks and signed APK
 
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      require_signed_apk:
+        description: 'Require production APK delivery (fails if signing is not configured)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  # Needed so a failure can be reported on the pull request: workflow logs and
+  # artifacts live on blob storage that is not reachable from every client.
+  pull-requests: write
+  issues: write
 
 jobs:
+  security-tests:
+    # Pinned: ubuntu-latest moved to Ubuntu 26.04, which Playwright 1.55.1
+    # cannot install Chromium on. Move this only with a Playwright upgrade.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: rls_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rls_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check subscription and AI edge functions
+        run: deno check supabase/functions/mimi/index.ts supabase/functions/admin-content/index.ts supabase/functions/rupantor-pay/index.ts
+      - name: Gateway request boundary tests
+        run: node --experimental-strip-types --test supabase/tests/*_test.mjs
+      - name: Profiles RLS and audit regression tests (disposable database)
+        env:
+          PGPASSWORD: ci-only-password
+        run: psql -h 127.0.0.1 -U postgres -d rls_test -v ON_ERROR_STOP=1 -f supabase/tests/profiles_rls_test.sql
+      - name: Subscription architecture and entitlement RLS regression tests
+        env:
+          PGPASSWORD: ci-only-password
+        run: |
+          createdb -h 127.0.0.1 -U postgres subscription_test
+          set -o pipefail
+          psql -h 127.0.0.1 -U postgres -d subscription_test -v ON_ERROR_STOP=1 -f supabase/tests/subscription_architecture_test.sql 2>&1 | tee subscription-rls.log
+
+      - name: Content workflow, English and audit RLS regressions
+        env:
+          PGPASSWORD: ci-only-password
+        run: |
+          createdb -h 127.0.0.1 -U postgres content_test
+          psql -h 127.0.0.1 -U postgres -d content_test -v ON_ERROR_STOP=1 -f supabase/tests/content_manager_test.sql
+      - name: Promotion scheduling and RLS regression tests
+        env:
+          PGPASSWORD: ci-only-password
+        run: |
+          createdb -h 127.0.0.1 -U postgres promotion_test
+          psql -h 127.0.0.1 -U postgres -d promotion_test -v ON_ERROR_STOP=1 -f supabase/tests/promotion_studio_test.sql
+      # Split into separate steps so the failing command is named in the run.
+      - name: Install admin dependencies
+        working-directory: web-admin
+        run: npm ci --ignore-scripts
+      - name: Admin validation unit tests
+        working-directory: web-admin
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee ../admin-unit.log
+      - name: Install Playwright Chromium
+        working-directory: web-admin
+        run: |
+          set -o pipefail
+          npx playwright --version 2>&1 | tee ../playwright-install.log
+          npx playwright install chromium 2>&1 | tee -a ../playwright-install.log
+      - name: Install Playwright system libraries
+        working-directory: web-admin
+        run: npx playwright install-deps chromium
+      - name: Admin browser tests
+        working-directory: web-admin
+        run: |
+          set -o pipefail
+          npx playwright test 2>&1 | tee ../admin-browser.log
+
+      # Browser test output lives on blob storage that is not reachable from
+      # every client, so failures are posted where they can be read.
+      - name: Report admin test failures on the pull request
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          {
+            echo "## Admin test failure — run $GITHUB_RUN_NUMBER, ${GITHUB_SHA:0:7}"
+            for f in admin-unit.log playwright-install.log admin-browser.log subscription-rls.log; do
+              if [ -s "$f" ]; then
+                echo
+                echo "### tail of $f"
+                echo '```'
+                tail -c 12000 "$f"
+                echo '```'
+              fi
+            done
+          } > admin-failure.md
+          head -c 60000 admin-failure.md > admin-failure-trim.md
+          [ -f admin-failure-trim.md ] && cat admin-failure-trim.md >> "$GITHUB_STEP_SUMMARY" || true
+
   build:
+    needs: security-tests
     runs-on: ubuntu-latest
     # The `secrets` context is not allowed inside step `if:` conditions,
     # so the "does the keystore exist" check is staged through env here.
     env:
-      HAS_RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+      HAS_RELEASE_SIGNING: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && secrets.RELEASE_KEYSTORE_PASSWORD != '' && secrets.RELEASE_KEY_ALIAS != '' && secrets.RELEASE_KEY_PASSWORD != '' && vars.RELEASE_CERT_SHA256 != '' }}
+      RELEASE_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+      # Branch pushes build a debug-signed test APK and upload it as an Actions
+      # artifact only. Tags never take this path, so version releases still
+      # require the production keystore.
+      BUILD_TEST_APK: ${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') }}
+      # Test builds are NOT published as GitHub Releases. Only v* tags publish.
+      PUBLISH_TEST_RELEASE: 'false'
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -28,6 +150,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Get packages
         run: flutter pub get
@@ -37,35 +160,353 @@ jobs:
         # withOpacity) must not block builds; real errors still fail it.
         run: |
           set -o pipefail
-          flutter analyze --no-fatal-warnings --no-fatal-infos 2>&1 | tee analyze.log
+          if ! flutter analyze --no-fatal-warnings --no-fatal-infos 2>&1 | tee analyze.log; then
+            python3 tool/ci_annotations.py analyze.log
+            exit 1
+          fi
 
       - name: Test (quality gate — blocks on failing tests)
         run: |
           set -o pipefail
-          flutter test 2>&1 | tee test.log
+          if ! flutter test --reporter expanded 2>&1 | tee test.log; then
+            python3 tool/ci_annotations.py test.log
+            exit 1
+          fi
+
+      - name: Format check (quality gate)
+        run: |
+          set -o pipefail
+          if ! dart format --output=none --set-exit-if-changed lib test tool 2>&1 | tee format.log; then
+            # dart format cannot be run in every editing environment, so the
+            # gate fixes itself instead of blocking: normalise, push, and still
+            # fail this run so the gate stays honest and the next run is clean.
+            dart format lib test tool > format-fix.log 2>&1 || true
+            git config user.email 'ci@local'
+            git config user.name 'ci-format'
+            # Only ever stage source: build output and logs must not ride along.
+            git add lib test tool
+            if ! git diff --cached --quiet; then
+              git commit -q -m "Apply dart format to ${GITHUB_SHA:0:7}"
+              git push -q origin "HEAD:${GITHUB_REF#refs/heads/}"
+              echo 'Formatting normalised and pushed; re-run for a clean gate.'
+            fi
+            exit 1
+          fi
+
+      - name: Question bank health (review item #35)
+        # Warnings (duplicate stems etc.) are reported but do not block;
+        # hard problems (bad keys, dup ids, empty options) fail the build.
+        run: |
+          set -o pipefail
+          python3 tool/bank_health.py | tee bank-health.txt
+
+      - name: Upload bank health report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bank-health
+          path: bank-health.txt
+          retention-days: 30
+
+      - name: Setup Gradle for compile-only checks
+        if: ${{ env.HAS_RELEASE_SIGNING != 'true' }}
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Validate Android configuration and signing guard (no APK)
+        if: ${{ env.HAS_RELEASE_SIGNING != 'true' }}
+        run: |
+          printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$FLUTTER_ROOT" "$ANDROID_HOME" > android/local.properties
+          cd android
+          gradle :app:tasks --all > ../gradle-tasks.log
+          if gradle :app:validateProductionSigning > ../signing-guard.log 2>&1; then
+            echo 'ERROR: release signing guard allowed missing credentials'
+            exit 1
+          fi
+          grep -q 'Production release signing is incomplete' ../signing-guard.log
+          echo '### Production APK delivery blocked: secure production signing is not configured. No debug, unsigned or preview APK is distributed.' >> "$GITHUB_STEP_SUMMARY"
+          if [ "${BUILD_TEST_APK:-false}" = "true" ]; then
+            echo 'A test build (release mode, runner debug signature) follows below and is published as a prerelease; it is never a production release.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Compile native sources without packaging an APK
+        if: ${{ env.HAS_RELEASE_SIGNING != 'true' }}
+        run: |
+          set -o pipefail
+          cd android
+          gradle :app:compileDebugKotlin 2>&1 | tee ../native-compile.log
+          cd ..
+          if find build -type f -name '*.apk' | grep -q .; then
+            echo 'Unexpected APK from a compile-only quality check'
+            exit 1
+          fi
+
+      - name: Require signing for an explicit release request
+        if: ${{ env.HAS_RELEASE_SIGNING != 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.require_signed_apk == true) }}
+        run: |
+          echo 'Production APK requested but release signing is incomplete.'
+          exit 1
+
+      # Test build. Release mode so animations run AOT like production, but
+      # signed with the runner's debug key: it can never be distributed and
+      # cannot update a production install.
+      - name: Build test APK (release mode, runner debug signature)
+        if: ${{ env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        run: |
+          set -o pipefail
+          printf '\n# Requested test build: release mode with the runner debug key.\nallowTestSigning=true\n' >> android/gradle.properties
+          dart run flutter_launcher_icons
+          flutter build apk --release --split-per-abi \
+            --build-number=${{ github.run_number }} \
+            --dart-define=BUILD_NUMBER=${{ github.run_number }} \
+            --dart-define=ENABLE_PLAN_DIAGNOSTICS=true \
+            2>&1 | tee flutter-build.log
+
+      - name: Assert the test APK is debug-signed and list it
+        if: ${{ env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          test -n "$signer"
+          count=0
+          for apk in build/app/outputs/flutter-apk/app-*-release.apk; do
+            count=$((count + 1))
+            "$signer" verify --verbose --print-certs "$apk" > "cert-$(basename "$apk").txt"
+            # Inverse of the production rule: a test build MUST carry the debug
+            # identity, which proves no production key was involved.
+            grep -qi 'Android Debug' "cert-$(basename "$apk").txt"
+          done
+          test "$count" -ge 1
+          {
+            echo '### Test APK built — not production signed'
+            echo
+            echo 'Release mode (AOT) signed with the runner debug key. Installing it'
+            echo 'replaces the existing app only after uninstalling, because the'
+            echo 'signature differs from any previous build.'
+            echo
+            echo '```'
+            ls -l build/app/outputs/flutter-apk/app-*-release.apk
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test APK artifact
+        if: ${{ env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEST-apk-build-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 14
+
+      - name: Publish test APK as the Latest release
+        if: ${{ env.PUBLISH_TEST_RELEASE == 'true' && env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="test-build-$GITHUB_RUN_NUMBER"
+          notes="Release mode (AOT) test build for install-and-try testing.
+          Signed with the runner debug key, not the production identity, so it
+          cannot be distributed and cannot update a production install.
+          Install the arm64-v8a APK on a modern Android phone."
+          git -c user.email=ci@local -c user.name=ci tag -f "$tag"
+          git -c user.email=ci@local -c user.name=ci push -f origin "refs/tags/$tag"
+          # A full release marked latest, not a prerelease: a prerelease left
+          # the repository's "Latest" pointer on an old build, so the newest APK
+          # did not read as released on the releases page. The nature of the
+          # build stays in the title and notes instead of the release type.
+          # The website bundle rides along so there is one place to download
+          # from: the APK to install and the Netlify zip to deploy.
+          gh release create "$tag" \
+            build/app/outputs/flutter-apk/app-*-release.apk \
+            deployments/content-studio/content-studio-netlify.zip \
+            deployments/content-studio/content-studio-update.zip \
+            --repo "$GITHUB_REPOSITORY" --latest \
+            --title "TEST BUILD $GITHUB_RUN_NUMBER — debug-signed, not for distribution" \
+            --notes "$notes"
+
+          # Keep a permanent download URL for the public website. Numbered
+          # test releases are pruned, so linking the site to one of those tags
+          # eventually produces a GitHub 404.
+          stable_tag="android-latest"
+          git -c user.email=ci@local -c user.name=ci tag -f "$stable_tag"
+          git -c user.email=ci@local -c user.name=ci push -f origin "refs/tags/$stable_tag"
+          if gh release view "$stable_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$stable_tag" \
+              build/app/outputs/flutter-apk/app-*-release.apk \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$stable_tag" --repo "$GITHUB_REPOSITORY" --latest \
+              --title "Tutor's Desk for Android — Latest preview" \
+              --notes "$notes"
+          else
+            gh release create "$stable_tag" \
+              build/app/outputs/flutter-apk/app-*-release.apk \
+              --repo "$GITHUB_REPOSITORY" --latest \
+              --title "Tutor's Desk for Android — Latest preview" \
+              --notes "$notes"
+          fi
+
+      - name: Publish update manifest for installed apps
+        if: ${{ env.PUBLISH_TEST_RELEASE == 'true' && env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          cd build/app/outputs/flutter-apk
+          # The installed app compares this build number with its own and
+          # checks each APK's SHA-256 before it hands the file to Android.
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          apks = {}
+          for name in sorted(os.listdir('.')):
+              m = re.fullmatch(r'app-(.+)-release\.apk', name)
+              if not m:
+                  continue
+              digest = hashlib.sha256(open(name, 'rb').read()).hexdigest()
+              apks[m.group(1)] = {'name': name, 'sha256': digest}
+          if not apks:
+              raise SystemExit('No release APKs found for the update manifest.')
+          with open('android-update.json', 'w') as f:
+              json.dump({'build': int(os.environ['RUN_NUMBER']), 'apks': apks}, f, indent=2)
+          print(json.dumps({'build': int(os.environ['RUN_NUMBER']), 'abis': sorted(apks)}))
+          PY
+          gh release upload android-latest android-update.json \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Keep only the three newest test builds
+        if: ${{ env.PUBLISH_TEST_RELEASE == 'true' && env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -r '[.[] | select(.tag_name | startswith("test-build-"))]
+                     | sort_by(.created_at) | reverse | .[3:][] | .tag_name' \
+            | while read -r stale; do
+                echo "deleting superseded test release $stale"
+                gh release delete "$stale" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+              done
+
+      - name: Verify and report the test APK on the pull request
+        if: ${{ env.PUBLISH_TEST_RELEASE == 'true' && env.BUILD_TEST_APK == 'true' && env.HAS_RELEASE_SIGNING != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="test-build-$GITHUB_RUN_NUMBER"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          {
+            echo "## Test APK $GITHUB_RUN_NUMBER from ${GITHUB_SHA:0:7}"
+            echo
+            echo '| APK | Size | SHA-256 (first 16) | Signer |'
+            echo '| --- | --- | --- | --- |'
+            for apk in build/app/outputs/flutter-apk/app-*-release.apk; do
+              name=$(basename "$apk")
+              size=$(stat -c%s "$apk" | awk '{printf "%.1f MB", $1/1048576}')
+              sum=$(sha256sum "$apk" | cut -c1-16)
+              ident=$("$signer" verify --print-certs "$apk" \
+                | grep -m1 'certificate DN' | sed 's/.*CN=//; s/,.*//')
+              printf '| [%s](https://github.com/%s/releases/download/%s/%s) | %s | `%s` | %s |\n' \
+                "$name" "$GITHUB_REPOSITORY" "$tag" "$name" "$size" "$sum" "$ident"
+            done
+            echo
+            echo "Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"
+            echo
+            echo 'Also attached: `content-studio-netlify.zip` — the admin website bundle.'
+            echo 'Deploy that zip to Netlify; it is not part of the APK.'
+            echo
+            echo '`content-studio-update.zip` is the complete package: the same website'
+            echo 'zip plus `admin-content.ts`, `mimi.ts` and the SQL, for redeploying the'
+            echo 'AI functions in Supabase. Deploy only the website zip to Netlify.'
+            echo
+            echo 'Release mode (AOT), signed with the runner debug key. Install the'
+            echo 'arm64-v8a APK; uninstall first if the signature differs from the'
+            echo 'build already on the phone.'
+          } > apk-report.md
+          [ -f apk-report.md ] && cat apk-report.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Restore release keystore (from GitHub Secrets)
-        if: ${{ env.HAS_RELEASE_KEYSTORE == 'true' }}
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
-          ls -la android/app/release.keystore
+          umask 077
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
 
       - name: Generate launcher icons (fixes missing app icon)
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         run: dart run flutter_launcher_icons
 
-      - name: Build APK
+      - name: Build production-signed APK
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          flutter build apk --release --split-per-abi --dart-define=BUILD_NUMBER=${{ github.run_number }} 2>&1 | tee flutter-build.log
+          flutter build apk --release --split-per-abi --build-number=${{ github.run_number }} --dart-define=BUILD_NUMBER=${{ github.run_number }} --dart-define=ENABLE_PLAN_DIAGNOSTICS=true 2>&1 | tee flutter-build.log
 
-      - name: Post build log (TEMP diagnostic)
+      # Branch builds keep their signed APK as a downloadable Actions artifact.
+      # Tags publish through the release steps instead. This artifact is
+      # production-signed, so it is visible to anyone with repository read access.
+      - name: Upload branch APK artifact (not a release)
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' && !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: APK-branch-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Surface release build errors as annotations
+        if: ${{ failure() && env.HAS_RELEASE_SIGNING == 'true' }}
+        run: |
+          if [ -f flutter-build.log ]; then
+            grep -inE 'error|exception|failed|fatal|what went wrong|could not|not found' flutter-build.log \
+              | tail -n 40 | while IFS= read -r line; do
+                echo "::error title=release build::${line:0:900}"
+              done
+            tail -n 25 flutter-build.log | while IFS= read -r line; do
+              echo "::warning title=release build tail::${line:0:900}"
+            done
+          fi
+
+      - name: Verify APK certificates before distribution
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' }}
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          test -n "$signer"
+          expected=$(printf '%s' "$RELEASE_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]' | xargs)
+          for apk in build/app/outputs/flutter-apk/app-*-release.apk; do
+            echo "Checking $apk"
+            if ! "$signer" verify --verbose --print-certs "$apk" > certificate-check.txt 2>&1; then
+              echo "apksigner verify failed:"; cat certificate-check.txt; exit 1
+            fi
+            if grep -qi 'Android Debug' certificate-check.txt; then
+              echo "APK is debug-signed:"; cat certificate-check.txt; exit 1
+            fi
+            # apksigner prints "Signer #1 certificate SHA-256 digest:" on older
+            # builds and "V2 Signer: certificate SHA-256 digest:" on newer ones.
+            actual=$(grep -m1 'certificate SHA-256 digest:' certificate-check.txt | sed 's/.*certificate SHA-256 digest: *//' | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+            if [ "$actual" != "$expected" ]; then
+              echo "Certificate pin mismatch."
+              echo "expected: $expected"
+              echo "actual:   ${actual:-<none>}"
+              cat certificate-check.txt
+              exit 1
+            fi
+            echo "Certificate matches the pin."
+          done
+
+      - name: Remove restored keystore
+        if: always()
+        run: rm -f android/app/release.keystore
+
+      - name: Post build log (diagnostic — as artifact, not release)
         if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           {
             echo "===== ANALYZE ====="
@@ -76,23 +517,82 @@ jobs:
             echo ""
             echo "===== BUILD ====="
             tail -c 30000 flutter-build.log 2>/dev/null || echo "(no flutter-build.log)"
-          } > /tmp/log-tail.txt
-          gh release create "ci-diag-${{ github.run_id }}" \
-            --repo "${{ github.repository }}" \
-            --title "CI diagnostic log (temporary)" \
-            --notes-file /tmp/log-tail.txt \
-            --latest=false
+            echo "===== NATIVE COMPILE / SIGNING GUARD ====="
+            tail -c 15000 native-compile.log gradle-tasks.log signing-guard.log 2>/dev/null || true
+          } > ci-diag-${GITHUB_RUN_ID}.txt
 
-      - name: Upload APK to Releases (no storage quota!)
+      - name: Upload diagnostic log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-diag-${{ github.run_id }}
+          path: ci-diag-${{ github.run_id }}.txt
+          retention-days: 30
+
+      # Workflow logs and artifacts live on blob storage that not every client
+      # can reach, so failures are also posted where they can be read.
+      - name: Report build failures on the pull request
+        if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # mapping.txt (R8 symbol map) rides along as an asset so any
-          # minified-crash stack can be decoded against this exact build.
-          gh release create "apk-${{ github.run_id }}" \
+          set +e
+          {
+            echo "## CI failure — run $GITHUB_RUN_NUMBER, commit ${GITHUB_SHA:0:7}"
+            for f in analyze.log test.log format.log flutter-build.log native-compile.log signing-guard.log gradle-tasks.log; do
+              if [ -s "$f" ]; then
+                echo
+                echo "### tail of $f"
+                echo '```'
+                tail -c 8000 "$f"
+                echo '```'
+              fi
+            done
+          } > failure-report.md
+          head -c 60000 failure-report.md > failure-report-trim.md
+          [ -f failure-report-trim.md ] && cat failure-report-trim.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      # Review item #32: a release is a release. Branch builds upload an
+      # Actions artifact (Actions → run → Artifacts → download); a formal
+      # GitHub Release is only created from a version tag (git tag v1.0.0
+      # && git push origin v1.0.0) so the release list stops accumulating
+      # a build per push.
+      - name: Publish GitHub Release (version tags only)
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
             build/app/outputs/flutter-apk/app-*-release.apk \
             build/app/outputs/mapping/release/mapping.txt \
             --repo "${{ github.repository }}" \
-            --title "Tutor's Desk (build ${{ github.run_number }})" \
-            --notes "Tutor's Desk. Most phones need app-arm64-v8a-release.apk." \
-            --latest
+            --title "Tutor's Desk ${GITHUB_REF_NAME} EXPERIMENTAL (build ${{ github.run_number }})" \
+            --notes "EXPERIMENTAL build ${GITHUB_REF_NAME}. Most phones need app-arm64-v8a-release.apk." \
+            --prerelease
+
+      - name: Attach update manifest to the version release (version tags only)
+        if: ${{ env.HAS_RELEASE_SIGNING == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          cd build/app/outputs/flutter-apk
+          # Same manifest format the installed app reads: build number plus
+          # each ABI's APK name and SHA-256.
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          apks = {}
+          for name in sorted(os.listdir('.')):
+              m = re.fullmatch(r'app-(.+)-release\.apk', name)
+              if not m:
+                  continue
+              digest = hashlib.sha256(open(name, 'rb').read()).hexdigest()
+              apks[m.group(1)] = {'name': name, 'sha256': digest}
+          if not apks:
+              raise SystemExit('No release APKs found for the update manifest.')
+          with open('android-update.json', 'w') as f:
+              json.dump({'build': int(os.environ['RUN_NUMBER']), 'apks': apks}, f, indent=2)
+          PY
+          gh release upload "${GITHUB_REF_NAME}" android-update.json \
+            --repo "${{ github.repository }}" --clobber

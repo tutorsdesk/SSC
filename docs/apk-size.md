@@ -34,12 +34,7 @@ It needs one line in `.github/workflows/build_apk.yml`, which the agent
 token cannot edit (`refusing to allow a GitHub App to ... without
 'workflows' permission`).
 
-`docs/build_apk.yml.proposed` is the finished file. To apply it:
-
-```bash
-cp docs/build_apk.yml.proposed .github/workflows/build_apk.yml
-git commit -am "ci: split APK per ABI" && git push
-```
+The per-ABI split is applied in `.github/workflows/build_apk.yml` (`--split-per-abi`).
 
 The three changes it makes:
 

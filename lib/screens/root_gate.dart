@@ -1,13 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/auth_service.dart';
-import '../theme/app_theme.dart';
+import '../services/subscription_state.dart';
+import '../widgets/app_loader.dart';
 import '../widgets/animations.dart';
 import 'auth_choice_screen.dart';
 import 'teacher_home_screen.dart';
-import '../widgets/app_logo.dart';
-import '../services/connectivity_service.dart';
-import '../widgets/offline_dialog.dart';
 
 /// App gatekeeper —
 ///  • not signed in → welcome / sign-in screen
@@ -33,38 +34,59 @@ class RootGate extends StatefulWidget {
 
 class _RootGateState extends State<RootGate> {
   late Future<bool> _boot;
+  StreamSubscription<AuthState>? _authSubscription;
+  // Supabase emits an initial auth event even when there is no session. Do
+  // not restart the root route for that normal anonymous startup event.
+  bool _hadAuthenticatedSession = false;
 
   @override
   void initState() {
     super.initState();
     _boot = _prepare();
-    _checkOfflineOnOpen();
+    _hadAuthenticatedSession = AuthService.isLoggedIn;
+    if (AuthService.ready) {
+      _authSubscription = AuthService.authChanges.listen((_) {
+        if (!mounted) return;
+        final loggedIn = AuthService.isLoggedIn;
+        if (loggedIn) {
+          _hadAuthenticatedSession = true;
+          return;
+        }
+        if (!_hadAuthenticatedSession) return;
+        _hadAuthenticatedSession = false;
+        // A refresh-token revocation from a newer device is an ordinary sign
+        // out from the user's point of view. Clear every authenticated route.
+        RootGate.restart(context);
+      });
+    }
   }
 
-  /// App-open page: if the app is opened with no internet, show the
-  /// red offline error once. The global banner covers the session
-  /// afterwards (and re-appears if the connection drops later).
-  Future<void> _checkOfflineOnOpen() async {
-    await ConnectivityService.instance.refresh();
-    if (!mounted || ConnectivityService.instance.isOnline) return;
-    await showOfflineDialog(context);
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
   }
 
   /// Warms up the profile/Pro state before showing the workspace so the
   /// home screen never flickers between logged-out and logged-in states.
   Future<bool> _prepare() async {
-    if (!AuthService.ready || !AuthService.isLoggedIn) return false;
-    Future<void> bootSync() async {
-      await AuthService.ensureTeacherProfile();
-      await AuthService.syncProFromServer();
+    if (!AuthService.ready || !AuthService.isLoggedIn) {
+      SubscriptionState.instance.clear();
+      return false;
+    }
+    if (!await AuthService.verifyCurrentSession()) {
+      SubscriptionState.instance.clear();
+      return false;
     }
     try {
-      // Hard cap: a dead network must never hold the boot screen — the
-      // profile sync gets 8 seconds, then the app opens with local state.
-      await bootSync().timeout(const Duration(seconds: 8));
+      await AuthService.ensureTeacherProfile();
+      // Cached entitlements are loaded before the first workspace frame. The
+      // server refresh runs reactively and never holds the app at the splash.
+      await SubscriptionState.instance.initialize(refresh: false);
+      unawaited(SubscriptionState.instance.refresh());
     } catch (_) {
-      // Offline / slow network — the local Pro flag and banked questions
-      // still work.
+      // Profile hydration can be retried after the session check; the global
+      // connectivity gate still blocks workspace interaction when offline.
     }
     return true;
   }
@@ -78,7 +100,7 @@ class _RootGateState extends State<RootGate> {
           return const _BootSplash();
         }
         return SoftSwitcher(
-          duration: const Duration(milliseconds: 420),
+          duration: const Duration(milliseconds: 180),
           child: snap.data == true
               ? const TeacherHomeScreen(key: ValueKey('teacher'))
               : const AuthChoiceScreen(key: ValueKey('auth')),
@@ -88,57 +110,10 @@ class _RootGateState extends State<RootGate> {
   }
 }
 
-/// Branded loading state shown while the session is restored.
+/// Workspace loading state: the shared glossy loader.
 class _BootSplash extends StatelessWidget {
   const _BootSplash();
-
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 104,
-              height: 104,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  const HaloRing(size: 104, strokeWidth: 2.6),
-                  Pulse(
-                    min: .92,
-                    max: 1.08,
-                    period: const Duration(milliseconds: 1400),
-                    child: const AppLogo(size: 72),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 120),
-              child: const Text(
-                "Tutor's Desk",
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 2,
-                  color: AppTheme.textDark,
-                ),
-              ),
-            ),
-            const SizedBox(height: 6),
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 240),
-              child: const Text(
-                'Preparing your tutor workspace...',
-                style: TextStyle(fontSize: 12.8, color: AppTheme.muted),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      const AppLoader(message: 'Opening your workspace…');
 }
