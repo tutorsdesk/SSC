@@ -244,7 +244,8 @@ class _ProblemCardState extends State<_ProblemCard> {
                                     widget.detail!,
                                   ].join('\n'),
                                 ));
-                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                ScaffoldMessenger.maybeOf(context)
+                                    ?.showSnackBar(
                                   const SnackBar(
                                     content: Text('Details copied.'),
                                   ),
