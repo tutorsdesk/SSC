@@ -24,6 +24,7 @@ class _AppLoaderState extends MotionLoopState<AppLoader> {
 
   @override
   Widget build(BuildContext context) {
+    final still = MotionPolicy.reduce(context);
     return Scaffold(
       backgroundColor: Colors.white,
       body: Center(
