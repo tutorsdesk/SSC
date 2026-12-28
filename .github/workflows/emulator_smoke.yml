@@ -90,6 +90,10 @@ jobs:
 
             adb logcat -d > logcat.txt 2>&1
             adb exec-out screencap -p > emulator_app_launch.png
+            # Which window is in front when the screenshot is taken, and how
+            # big the captures are. Readable from the check annotations.
+            FOCUS=$(adb shell dumpsys window | grep -m1 mCurrentFocus || true)
+            echo "::notice title=app screenshot::$FOCUS; $(ls -l emulator_app_launch.png | awk '{print $5}') bytes"
             exit $TEST_RC
 
       - name: Upload screenshot
