@@ -234,7 +234,7 @@ class _ProblemCardState extends State<_ProblemCard> {
                           Align(
                             alignment: Alignment.centerRight,
                             child: TextButton.icon(
-                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              icon: AppIcon(PhosphorIcons.copy, size: 16),
                               label: const Text('Copy details'),
                               onPressed: () {
                                 Clipboard.setData(ClipboardData(
