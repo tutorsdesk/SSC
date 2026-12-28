@@ -29,6 +29,22 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # flutter test otherwise downloads the NDK in the middle of the emulator
+      # step, and that download has been failing intermittently. Fetch it
+      # first, with retries; a failure here only means the old behaviour.
+      - name: Install Android NDK (retry)
+        continue-on-error: true
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM=$(command -v sdkmanager)
+          for i in 1 2 3; do
+            if (yes || true) | "$SDKM" --install "ndk;28.2.13676358" > ndk.log 2>&1; then
+              echo "NDK installed"; break
+            fi
+            echo "NDK install attempt $i failed"; sleep 20
+          done
+          tail -n 5 ndk.log || true
+
       - name: Boot emulator & run integration tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
