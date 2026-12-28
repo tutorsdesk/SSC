@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../models/plan_tier.dart';
 import '../models/subscription_entitlement.dart';
 import '../services/auth_service.dart';
 
@@ -66,6 +67,28 @@ class SubscriptionRepository {
       _current = SubscriptionEntitlement.free();
     }
     return current;
+  }
+
+  /// Active paid tiers from the server table, cheapest first. Returns an
+  /// empty list when offline or unconfigured; callers then show no list.
+  Future<List<PlanTier>> fetchPlanTiers() async {
+    final client = _supabase;
+    if (client == null) return const [];
+    try {
+      final rows = await client
+          .from('subscription_plans')
+          .select()
+          .eq('is_active', true)
+          .neq('id', 'free')
+          .order('sort_order')
+          .timeout(const Duration(seconds: 5));
+      return [
+        for (final r in rows)
+          PlanTier.fromJson(Map<String, dynamic>.from(r as Map)),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// Reads the profile and plan row. Prices and entitlements come from the

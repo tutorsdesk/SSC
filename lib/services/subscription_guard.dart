@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../models/plan_tier.dart';
 import '../models/subscription_entitlement.dart';
+import '../repositories/subscription_repository.dart';
 import 'auth_service.dart';
 import 'subscription_state.dart';
 
@@ -52,11 +54,50 @@ class SubscriptionGuard {
       null => 'This feature is not available on your current plan.',
     };
     if (context.mounted) {
+      // Live tiers, fetched per open so a price change in the server table
+      // shows up without an app update. Failure simply hides the list.
+      final tiers = SubscriptionRepository().fetchPlanTiers();
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(title ?? 'Upgrade required'),
-          content: Text(message),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(message),
+                FutureBuilder<List<PlanTier>>(
+                  future: tiers,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Padding(
+                        padding: EdgeInsets.only(top: 14),
+                        child: LinearProgressIndicator(minHeight: 2),
+                      );
+                    }
+                    final list = snapshot.data ?? const <PlanTier>[];
+                    if (list.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Plans',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        for (final t in list)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text('${t.name}: ${t.summary}'),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
           actions: [
             TextButton(
               onPressed: () async {
