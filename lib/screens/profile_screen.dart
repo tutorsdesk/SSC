@@ -15,6 +15,7 @@ import '../widgets/glass_card.dart';
 import 'root_gate.dart';
 import 'subscription_screen.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/offline_banner.dart';
 
 /// Profile & settings — account details, workspace theme, subscription refresh, sign out.
 ///
@@ -292,6 +293,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _refreshSubscription() async {
+    if (!requireOnline(context, 'Subscription sync')) return;
     final subscription = SubscriptionState.instance;
     if (subscription.cycleDiagnosticPlan(accountEmail: AuthService.email)) {
       if (!mounted) return;

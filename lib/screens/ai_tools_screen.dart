@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/offline_banner.dart';
 import '../widgets/motion_policy.dart';
 
 import '../controllers/ai_controller.dart';
@@ -105,7 +106,9 @@ class _AiToolsScreenState extends State<AiToolsScreen> {
     super.dispose();
   }
 
-  Future<void> run() => c.execute(
+  Future<void> run() async {
+    if (!requireOnline(context, 'AI generation')) return;
+    await c.execute(
         command: command,
         subjectId: subject,
         chapters: chapter == null ? [] : [chapter!],
@@ -115,6 +118,8 @@ class _AiToolsScreenState extends State<AiToolsScreen> {
         instruction: instruction.text.trim(),
         attachments: attachments,
       );
+  }
+
   String label(TeacherCommand cmd) => switch (cmd) {
         TeacherCommand.create => 'Create',
         TeacherCommand.improve => 'Improve',
