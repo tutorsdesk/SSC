@@ -46,6 +46,10 @@ jobs:
             flutter test integration_test/app_smoke_test.dart -d emulator-5554 > smoke_test.log 2>&1
             TEST_RC=$?
             tail -n 60 smoke_test.log
+            # Surface the failure as check annotations, which stay readable
+            # even when the log and artifact downloads are not.
+            python3 tool/ci_annotations.py smoke_test.log || true
+            python3 tool/ci_log_notice.py smoke_test.log || true
 
             # The test run closes the app, so launch the real build afterwards.
             flutter build apk --debug > build.log 2>&1 || echo "debug build failed"
