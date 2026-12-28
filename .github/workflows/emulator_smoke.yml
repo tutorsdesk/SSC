@@ -37,9 +37,34 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # No snapshot saving: every run cold-boots the same way, which keeps
+          # the launcher/ANR state from carrying over between runs.
+          emulator-options: -no-snapshot-save -no-boot-anim
           script: |
+            APP_ID=com.tutorsdesk.app
+            # Keep the test result, but always go on to capture the app.
             flutter test integration_test/app_smoke_test.dart -d emulator-5554
-            adb exec-out screencap -p > home_screen.png
+            TEST_RC=$?
+
+            # The test run finishes and closes the app, so launch the real
+            # build afterwards and screenshot that instead of the home screen.
+            flutter build apk --debug
+            adb install -r build/app/outputs/flutter-apk/app-debug.apk
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard || true
+            adb shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1
+            sleep 8
+
+            # Dismiss an ANR from the launcher or the app only when one is
+            # showing; otherwise leave the screen untouched.
+            if adb shell dumpsys window | grep -q "Application Not Responding"; then
+              echo "ANR dialog showing; waiting it out"
+              adb shell input keyevent KEYCODE_ENTER
+              sleep 3
+            fi
+
+            adb exec-out screencap -p > emulator_app_launch.png
+            exit $TEST_RC
 
       - name: Upload screenshot
         if: always()
