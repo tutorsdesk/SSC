@@ -37,9 +37,6 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          # No snapshot saving: every run cold-boots the same way, which keeps
-          # the launcher/ANR state from carrying over between runs.
-          emulator-options: -no-snapshot-save -no-boot-anim
           script: |
             # Keep going after a failing step so the app screenshot and logs
             # are always produced; the test result still decides job status.
