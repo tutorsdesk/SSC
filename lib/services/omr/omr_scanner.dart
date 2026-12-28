@@ -46,6 +46,12 @@ class OmScanResult {
   final List<int>
       answers; // per question: 0–3 option, -1 blank, -2 double-marked
   final List<List<double>> inks; // per question: 4 ink ratios
+
+  /// Per question: true when the read is borderline and the tutor should
+  /// check it (faint top option, near-tie with the runner-up, or a second
+  /// option close to the fill level). Never changes [answers]; empty for
+  /// failed scans and for results built before this field existed.
+  final List<bool> needsReview;
   final String roll;
   final String registration;
   final String subjectCode;
@@ -98,7 +104,12 @@ class OmScanResult {
     this.debug,
     this.inkDiag,
     this.rectifiedJpeg,
+    this.needsReview = const [],
   });
+
+  /// True when question [index] (0-based) should be reviewed by the tutor.
+  bool isFlagged(int index) =>
+      index >= 0 && index < needsReview.length && needsReview[index];
 
   factory OmScanResult.failed(String message, {Map<String, dynamic>? debug}) =>
       OmScanResult._(
@@ -149,10 +160,18 @@ class OmScanResult {
       debug: debug,
       inkDiag: inkDiag,
       rectifiedJpeg: rectifiedJpeg,
+      // A teacher override is an explicit decision: its flag is cleared.
+      needsReview: [
+        for (var i = 0; i < next.length; i++)
+          next[i] != this.answers[i]
+              ? false
+              : (i < needsReview.length && needsReview[i]),
+      ],
     );
   }
 
   bool get ok => error == null;
+  int get reviewCount => needsReview.where((r) => r).length;
   int get blankCount => answers.where((a) => a == -1).length;
   int get ambiguousCount => answers.where((a) => a == -2).length;
 }
@@ -169,6 +188,9 @@ class OmGraded {
   final int blank;
   final int ambiguous;
 
+  /// Per question: borderline read to check (see [OmScanResult.needsReview]).
+  final List<bool> needsReview;
+
   OmGraded({
     required this.answers,
     required this.key,
@@ -177,7 +199,11 @@ class OmGraded {
     required this.wrong,
     required this.blank,
     required this.ambiguous,
+    this.needsReview = const [],
   });
+
+  bool isFlagged(int index) =>
+      index >= 0 && index < needsReview.length && needsReview[index];
 
   int get total => key.length;
   int get score => correct;
@@ -209,6 +235,99 @@ class OMrScanner {
   /// genuinely blank row — the whole row rises together, but a real pen
   /// mark still stands out from its siblings by far more than this.
   static const double minOptionMargin = 0.15;
+
+  /// A runner-up at or above this (but below fillThreshold) is close enough
+  /// to a fill to suggest a light erasure or partial double-mark.
+  static const double reviewSecondFloor = 0.35;
+
+  /// Digit column must beat its runner-up by this much to be read.
+  static const double digitMargin = 0.12;
+
+  /// Decides one question row (ink ratio per option A–D).
+  /// Returns the answer code (0–3, -1 blank, -2 double-marked) and whether
+  /// the read should be shown to the tutor for review.
+  static ({int answer, bool review}) classifyRow(List<double> row) {
+    final order = [0, 1, 2, 3]..sort((a, b) => row[b].compareTo(row[a]));
+    final best = row[order[0]], second = row[order[1]];
+    if (second >= fillThreshold) {
+      // Both the top two are solidly dark: a double-mark, never a review.
+      return (answer: -2, review: false);
+    }
+    final clear = best >= fillThreshold && best - second >= minOptionMargin;
+    final review = (best >= weakThreshold && best < fillThreshold) ||
+        (best >= fillThreshold && best - second < minOptionMargin) ||
+        (second >= reviewSecondFloor && second < fillThreshold);
+    return (answer: clear ? order[0] : -1, review: review);
+  }
+
+  /// Turns per-column digit ink ratios (columns[c][d], d = 0–9) into a
+  /// string. A clearly filled column yields its digit. A blank column is
+  /// '0' only when it sits before the first read digit (leading zeros);
+  /// any faint, ambiguous, blank-middle or trailing column is '?'. A panel
+  /// with no readable digit at all is all '?', never a silent '000000'.
+  static String composeDigits(List<List<double>> columns) {
+    final digits = <int?>[];
+    final blank = <bool>[];
+    for (final row in columns) {
+      final order = [for (var d = 0; d < 10; d++) d]
+        ..sort((a, b) => row[b].compareTo(row[a]));
+      final best = row[order[0]], second = row[order[1]];
+      digits.add(
+        best >= fillThreshold && best > second + digitMargin ? order[0] : null,
+      );
+      blank.add(best < weakThreshold);
+    }
+    final firstRead = digits.indexWhere((d) => d != null);
+    final sb = StringBuffer();
+    for (var c = 0; c < digits.length; c++) {
+      final d = digits[c];
+      if (d != null) {
+        sb.write(d);
+      } else if (firstRead >= 0 && c < firstRead && blank[c]) {
+        sb.write('0');
+      } else {
+        sb.write('?');
+      }
+    }
+    return sb.toString();
+  }
+
+  /// Adaptive (Bradley–Roth) ink mask. A pixel is ink when it is at least
+  /// [drop] darker than the mean of its local window, so a shadowed blank
+  /// bubble is not ink and a bright filled bubble still is. Uses an integral
+  /// image: cost is linear in the pixel count whatever the window size.
+  static Uint8List adaptiveDarkMask(
+    Uint8List px,
+    int w,
+    int h, {
+    double drop = 0.15,
+  }) {
+    final stride = w + 1;
+    final ii = Int64List(stride * (h + 1));
+    for (var y = 0; y < h; y++) {
+      var rowSum = 0;
+      for (var x = 0; x < w; x++) {
+        rowSum += px[y * w + x];
+        ii[(y + 1) * stride + x + 1] = ii[y * stride + x + 1] + rowSum;
+      }
+    }
+    final half = math.max(8, w ~/ 16);
+    final keep = ((1 - drop) * 100).round();
+    final out = Uint8List(w * h);
+    for (var y = 0; y < h; y++) {
+      final y0 = math.max(0, y - half), y1 = math.min(h - 1, y + half);
+      for (var x = 0; x < w; x++) {
+        final x0 = math.max(0, x - half), x1 = math.min(w - 1, x + half);
+        final count = (x1 - x0 + 1) * (y1 - y0 + 1);
+        final sum = ii[(y1 + 1) * stride + x1 + 1] -
+            ii[y0 * stride + x1 + 1] -
+            ii[(y1 + 1) * stride + x0] +
+            ii[y0 * stride + x0];
+        if (px[y * w + x] * count * 100 < sum * keep) out[y * w + x] = 1;
+      }
+    }
+    return out;
+  }
 
   static Future<OmScanResult> scan(
     Uint8List photoBytes, {
@@ -328,6 +447,7 @@ class OMrScanner {
     }
 
     final double otsuT = _otsu(pixels);
+    final localInk = adaptiveDarkMask(pixels, w, h);
     // `ink` = student ink only (drop-out template excluded) — what the
     // bubble / identity / set sampling sees.
     final ink = Uint8List(w * h);
@@ -356,8 +476,9 @@ class OMrScanner {
     final dark1 = Uint8List(w * h);
     final dark2 = Uint8List(w * h);
     for (var i = 0; i < w * h; i++) {
-      final darkPx = pixels[i] < otsuT;
-      ink[i] = darkPx && dropout[i] == 0 ? 1 : 0;
+      // Student ink is decided locally (see adaptiveDarkMask) so uneven
+      // light and shadows do not move the bubble threshold.
+      ink[i] = localInk[i] == 1 && dropout[i] == 0 ? 1 : 0;
       // Paper = "not student ink": on a drop-out sheet the pink template
       // behaves as paper, so the paper component stays the whole sheet.
       paper[i] = ink[i] == 0 ? 1 : 0;
@@ -781,6 +902,7 @@ class OMrScanner {
 
     // ── 5. sample every bubble ─────────────────────────────────────
     final answers = List<int>.filled(total, -1);
+    final needsReview = List<bool>.filled(total, false);
     final inks = <List<double>>[];
     for (var no = 1; no <= total; no++) {
       final row = <double>[];
@@ -789,22 +911,12 @@ class OMrScanner {
         row.add(_inkRatio(ink, w, h, p.dx, p.dy, sampleR));
       }
       inks.add(row);
-      final order = [0, 1, 2, 3]..sort((a, b) => row[b].compareTo(row[a]));
-      final best = row[order[0]], second = row[order[1]];
-      if (second >= fillThreshold) {
-        // Both the top two are solidly dark — a real double-mark, not
-        // noise (noise never pushes two options past fillThreshold at
-        // once on a blank row).
-        answers[no - 1] = -2;
-      } else if (best >= fillThreshold && best - second >= minOptionMargin) {
-        // Clearly darker than its own row's runner-up: a real mark.
-        answers[no - 1] = order[0];
-      } else {
-        // Nothing solid, or the top option didn't separate enough from
-        // the rest of its row to trust. A single weak mark is still
-        // reported as blank but stays visible in the ink table.
-        answers[no - 1] = -1;
-      }
+      // Noise never pushes two options past fillThreshold on a blank row,
+      // so a double-mark is a real one. A weak single mark stays blank but
+      // is flagged when it is borderline.
+      final c = classifyRow(row);
+      answers[no - 1] = c.answer;
+      needsReview[no - 1] = c.review;
     }
 
     // ── 6. identity panels + set code ──────────────────────────────
@@ -825,36 +937,23 @@ class OMrScanner {
 
     final digitDiag = <String>[];
     String readDigits(int panel, int cols) {
-      final sb = StringBuffer();
+      final scores = <List<double>>[];
       final colDiag = <String>[];
       for (var c = 0; c < cols; c++) {
-        var bestDigit = -1;
-        var best = 0.0;
-        var second = 0.0;
+        final row = <double>[];
         for (var d = 0; d < 10; d++) {
           final p = applyHomography(homography, geo.digitBubble(panel, c, d));
-          final r = _inkRatio(ink, w, h, p.dx, p.dy, sampleR * 0.9);
-          if (r > best) {
-            second = best;
-            best = r;
-            bestDigit = d;
-          } else if (r > second) {
-            second = r;
-          }
+          row.add(_inkRatio(ink, w, h, p.dx, p.dy, sampleR * 0.9));
         }
+        scores.add(row);
+        final order = [for (var d = 0; d < 10; d++) d]
+          ..sort((a, b) => row[b].compareTo(row[a]));
         colDiag.add(
-          '${bestDigit < 0 ? '-' : bestDigit}@${best.toStringAsFixed(2)}/${second.toStringAsFixed(2)}',
+          '${row[order[0]] < weakThreshold ? '-' : order[0]}@${row[order[0]].toStringAsFixed(2)}/${row[order[1]].toStringAsFixed(2)}',
         );
-        if (best >= fillThreshold && best > second + 0.12) {
-          sb.write('$bestDigit');
-        } else if (best >= weakThreshold) {
-          sb.write('?');
-        } else {
-          sb.write('0'); // unfilled leading columns read as zero
-        }
       }
       digitDiag.add('panel$panel: ${colDiag.join(' ')}');
-      return sb.toString();
+      return composeDigits(scores);
     }
 
     final roll = readDigits(0, 6);
@@ -896,6 +995,7 @@ class OMrScanner {
     return OmScanResult._(
       total: total,
       answers: answers,
+      needsReview: needsReview,
       inks: inks,
       roll: roll,
       registration: registration,
@@ -939,6 +1039,7 @@ class OMrScanner {
       }
     }
     return OmGraded(
+      needsReview: result.needsReview,
       answers: result.answers,
       key: key,
       status: status,

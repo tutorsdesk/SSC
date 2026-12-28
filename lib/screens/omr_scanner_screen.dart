@@ -721,6 +721,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           default:
             verdict = const Color(0xFF8A93A6);
         }
+        // Borderline reads are drawn amber so the tutor checks them first.
+        if (res.isFlagged(i)) verdict = const Color(0xFFE08700);
         ringPaint.color = verdict;
         if (a >= 0) {
           // Filled disc at exactly the printed bubble's radius — an
@@ -2056,13 +2058,27 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: g.status[i] == 0
-                        ? AppTheme.success
-                        : (g.status[i] == 1 ? AppTheme.danger : AppTheme.muted),
+                    color: g.isFlagged(i)
+                        ? const Color(0xFFE08700)
+                        : g.status[i] == 0
+                            ? AppTheme.success
+                            : (g.status[i] == 1
+                                ? AppTheme.danger
+                                : AppTheme.muted),
                   ),
                 ),
             ],
           ),
+          if (g.needsReview.any((r) => r)) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Amber: borderline mark. Check it before you trust the score.',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppTheme.muted,
+              ),
+            ),
+          ],
         ],
       ),
     );
