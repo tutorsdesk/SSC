@@ -475,7 +475,8 @@ void main() {
       for (var y = 0; y < h; y++) {
         for (var x = 0; x < w; x++) {
           final dx = x - 40, dy = y - 100;
-          if (dx * dx + dy * dy <= 36) px[y * w + x] = (px[y * w + x] * 0.35).round();
+          if (dx * dx + dy * dy <= 36)
+            px[y * w + x] = (px[y * w + x] * 0.35).round();
         }
       }
       final mask = OMrScanner.adaptiveDarkMask(px, w, h);
