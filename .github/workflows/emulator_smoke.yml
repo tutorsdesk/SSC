@@ -66,7 +66,7 @@ jobs:
           disable-animations: true
           # The action's own recommended flags for a CI AVD: no window, no
           # audio, software GPU, and no boot animation to wait through.
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             # Keep going after a failing step so the screenshot and the logs
             # are always produced; the install result still decides the job.
