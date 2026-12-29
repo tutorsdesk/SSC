@@ -273,6 +273,58 @@ List<Offset> _pageMarks() => [
       OMrGeometry.markCenter(3),
     ];
 
+/// Every question bubble centre — a dot screen keeps clear of them so it can
+/// never fake ink inside a blank bubble.
+List<Offset> _bubbleCentres(OMrGeometry geo) {
+  final out = <Offset>[];
+  for (var no = 1; no <= geo.total; no++) {
+    for (var o = 0; o < 4; o++) {
+      out.add(geo.questionBubble(no, o));
+    }
+  }
+  return out;
+}
+
+/// Paints a dot screen over the page band [yTop]..[yBottom]: [size]×[size]
+/// page px squares of [gray] on a [period] px lattice, skipping every dot
+/// that starts within [clearPx] of a [keepClear] point.
+///
+/// Printed sheets carry ruling and shading of their own outside the question
+/// grid; this reproduces one such printed band.
+void _dotBand(
+  img.Image im, {
+  required double yTop,
+  required double yBottom,
+  required int period,
+  required int size,
+  required int gray,
+  List<Offset> keepClear = const [],
+  double clearPx = 22,
+}) {
+  for (var y = yTop.round(); y < yBottom; y += period) {
+    for (var x = 0; x < im.width; x += period) {
+      var skip = false;
+      for (final c in keepClear) {
+        if ((c.dx - x).abs() < clearPx && (c.dy - y).abs() < clearPx) {
+          skip = true;
+          break;
+        }
+      }
+      if (!skip) _fillRect(im, x, y, size, size, gray);
+    }
+  }
+}
+
+/// Score the all-four-marks candidate (mask 15) got while turned [rot] × 90°
+/// clockwise — read from the alignment probe log — or null when a shape gate
+/// had already rejected that pairing.
+double? _probeScore(OmScanResult res, int rot) {
+  final log = res.debug?['set0_probe'];
+  if (log is! String) return null;
+  final m = RegExp('(?:^| )m15 r$rot ([0-9.]+)').firstMatch(log);
+  return m == null ? null : double.parse(m.group(1)!);
+}
+
 void main() {
   const total = 30;
   final answers = List<int>.generate(total, (i) => i % 4);
@@ -458,6 +510,109 @@ void main() {
       expect(res.roll, '001234');
       expect(res.subjectCode, '109');
       expect(res.setCode, 1);
+    });
+  });
+
+  group('orientation probe', () {
+    test('printed ink, not student ink, decides which side is the top',
+        () async {
+      final page = _buildOmPage(
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        subject: '109',
+        setOption: 1,
+      );
+      final geo = OMrGeometry(total);
+      // The luma-variance probe can only orient a sheet whose bottom strip
+      // is *less* structured than its grid band, so on a plain page it
+      // alone picks the rotation. A real sheet's blank bottom carries
+      // printed ruling too, and that ties the variance vote — after which
+      // only the structure-ink probe knows which end carries the grid.
+      // Reproduce it: a dot screen over the grid band (20 % ink, above the
+      // 15 % the probe needs) and a slightly denser-ink screen over the
+      // blank bottom strip (~11 %, below that floor) tuned to carry
+      // comparable luma variance. With the structure mask left empty every
+      // candidate read 0 ink at both ends and the 180° vote fell back to
+      // iteration order.
+      final gridHalf = geo.perColumn * OMrGeometry.rowH * 0.5;
+      final probeY = OMrGeometry.questionsTop +
+          (gridHalf < 60 ? 60 : (gridHalf > 240 ? 240 : gridHalf));
+      _dotBand(
+        page,
+        yTop: probeY - 45,
+        yBottom: probeY + 45,
+        period: 9,
+        size: 4,
+        gray: 90,
+        keepClear: _bubbleCentres(geo),
+      );
+      _dotBand(
+        page,
+        yTop: 2189 - 45,
+        yBottom: 2189 + 45,
+        period: 14,
+        size: 4,
+        gray: 0,
+      );
+
+      List<double> shotH(List<Offset> corners) =>
+          OMrScanner.homographyFrom4(_pageMarks(), corners)!;
+
+      Future<OmScanResult> shot(List<double> h) async {
+        final photo = _warp(page, h, 1600, 2200);
+        return OMrScanner.scan(
+          img.encodeJpg(photo, quality: 92),
+          total: total,
+        );
+      }
+
+      final upright = await shot(shotH(const [
+        Offset(180, 260), // TL
+        Offset(1440, 200), // TR
+        Offset(220, 2010), // BL
+        Offset(1420, 1930), // BR
+      ]));
+      expect(upright.ok, isTrue, reason: upright.error);
+      expect(upright.answers, answers);
+      expect(upright.roll, '001234');
+
+      // Page TL → photo BR, TR → BL, BL → TR, BR → TL: the sheet lies
+      // upside down in the frame.
+      final upsideDown = await shot(shotH(const [
+        Offset(1420, 1930),
+        Offset(200, 1950),
+        Offset(1440, 250),
+        Offset(180, 260),
+      ]));
+      expect(upsideDown.ok, isTrue, reason: upsideDown.error);
+      expect(upsideDown.answers, answers);
+      expect(upsideDown.roll, '001234');
+
+      // The grid side must score strictly better than the same fit turned
+      // 180° in both photos. A pairing that a shape gate rejected outright
+      // is absent from the log and needs no score to lose.
+      final upOwn = _probeScore(upright, 0);
+      final upTwin = _probeScore(upright, 2);
+      if (upOwn != null && upTwin != null) {
+        expect(
+          upOwn,
+          lessThan(upTwin),
+          reason: 'upright scored $upOwn against the 180° twin $upTwin',
+        );
+      }
+      final downOwn = _probeScore(upsideDown, 2);
+      final downTwin = _probeScore(upsideDown, 0);
+      expect(downOwn, isNotNull, reason: 'no 180° candidate in the log');
+      if (downOwn != null && downTwin != null) {
+        expect(
+          downOwn,
+          lessThan(downTwin),
+          reason: 'upside down scored $downOwn against the 180° twin '
+              '$downTwin',
+        );
+      }
     });
   });
 

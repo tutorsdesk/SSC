@@ -455,6 +455,10 @@ class OMrScanner {
     // content probes use. Orientation must be decided from the printed
     // grid structure, which a drop-out sheet shows even when completely
     // blank (a student-ink-only mask would see nothing to orient on).
+    // Filled from `localInk` below WITHOUT the drop-out filter: the
+    // printed pink template is structure even though it is not student
+    // ink. (Left empty, every probe read 0 and the orientation vote was
+    // decided by luma variance alone.)
     final struct = Uint8List(w * h);
     final paper = Uint8List(w * h);
     // A stricter mask for the corner-mark search: the printed corner
@@ -479,6 +483,11 @@ class OMrScanner {
       // Student ink is decided locally (see adaptiveDarkMask) so uneven
       // light and shadows do not move the bubble threshold.
       ink[i] = localInk[i] == 1 && dropout[i] == 0 ? 1 : 0;
+      // Structure = the same local ink WITHOUT the colour drop-out
+      // filter: the printed template is what the alignment probes
+      // recognise as "this band carries the question grid", and it must
+      // be there on a completely blank sheet too.
+      struct[i] = localInk[i];
       // Paper = "not student ink": on a drop-out sheet the pink template
       // behaves as paper, so the paper component stays the whole sheet.
       paper[i] = ink[i] == 0 ? 1 : 0;
