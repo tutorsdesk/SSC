@@ -70,6 +70,16 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   bool _busy = false;
   bool _accessChecked = false;
   int _step = 0;
+
+  /// True once the reviewed sheet has been written to the scan history. The
+  /// score card, verdict grid and print/save block only appear after that,
+  /// so a provisional read can never be printed or filed by mistake.
+  bool _saved = false;
+
+  /// Why the last read failed, shown inline in the Scan step: the tutor gets
+  /// a retake prompt that stays on screen instead of a dialog they can only
+  /// dismiss.
+  String? _scanHint;
   String? _activeRecordId;
   OmScanResult? _result;
 
@@ -164,6 +174,9 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _result = null;
         _graded = null;
         _overlayJpg = null;
+        _activeRecordId = null;
+        _saved = false;
+        _scanHint = null;
       });
     } catch (e) {
       await _problem('Could not load image', '$e');
@@ -508,7 +521,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       final res = await _runOmScan(photo, rectified: rectified);
       if (!res.ok) {
         if (!mounted) return;
-        setState(() => _busy = false);
+        setState(() {
+          _busy = false;
+          _scanHint = res.error ?? 'This sheet could not be read.';
+        });
         if (mounted) {
           await showProblemDialog(
             context,
@@ -532,6 +548,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       if (!mounted) return;
       setState(() {
         _step = 2;
+        _saved = false;
+        _scanHint = null;
         _activeRecordId = null;
         _result = res;
         _graded = graded;
@@ -826,6 +844,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   void _scanNext() {
     setState(() {
       _step = 1;
+      _saved = false;
+      _scanHint = null;
       _activeRecordId = null;
       _photoBytes = null;
       _photoImage = null;
@@ -861,7 +881,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _activeRecordId = record.id;
         _graded = graded;
         _overlayJpg = overlay;
-        _step = 3;
+        _step = 2;
+        _saved = true;
       });
       await _loadHistory();
     } catch (e) {
@@ -913,12 +934,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
           children: [
             WorkflowProgress(
-              steps: const [
-                'Choose paper',
-                'Capture sheet',
-                'Review answers',
-                'Grade & save',
-              ],
+              steps: const ['Paper & key', 'Scan', 'Review & print'],
               current: _step,
             ),
             if (_step > 0)
@@ -1063,7 +1079,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                 onPressed: _busy || _keyDone != _total
                     ? null
                     : () => setState(() => _step = 1),
-                child: const Text('Continue to capture'),
+                child: const Text('Continue to scan'),
               ),
             ],
             if (_step == 1) ...[
@@ -1073,7 +1089,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Capture the OMR sheet',
+                      'Scan the OMR sheet',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -1084,6 +1100,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       'Keep the whole sheet in frame with all four corner marks visible, in even light.',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
                     ),
+                    if (_scanHint != null) ...[
+                      const SizedBox(height: 10),
+                      _retakeHint(),
+                    ],
                     const SizedBox(height: 10),
                     if (_photoBytes == null)
                       Row(
@@ -1141,6 +1161,15 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
               ),
               const SizedBox(height: 12),
             ],
+            if (_step == 1 && _photoBytes != null) ...[
+              const SizedBox(height: 12),
+              AppButton(
+                label: 'Read sheet & review',
+                icon: PhosphorIcons.qrCodeDuotone,
+                onPressed: _busy ? null : _scan,
+              ),
+            ],
+            // ── Review & print: tap-to-correct review, then the score card ──
             if (_step == 2 && result != null) ...[
               if (_photoBytes != null)
                 SizedBox(
@@ -1157,21 +1186,20 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   onChanged: (r) => setState(() {
                     _result = r;
                     _graded = OMrScanner.grade(r, _key);
+                    // A corrected reading is a new review: the score card
+                    // stays hidden until it is saved again.
+                    _saved = false;
                   }),
                 ),
               ),
               const SizedBox(height: 12),
               FilledButton(
                 onPressed: _busy ? null : _confirmReview,
-                child: const Text('Confirm answers, grade & save'),
-              ),
-            ],
-            if (_step == 1 && _photoBytes != null) ...[
-              const SizedBox(height: 12),
-              AppButton(
-                label: 'Read answers for review',
-                icon: PhosphorIcons.qrCodeDuotone,
-                onPressed: _busy ? null : _scan,
+                child: Text(
+                  _saved
+                      ? 'Save review changes'
+                      : 'Confirm answers, grade & save',
+                ),
               ),
             ],
             if (_batchMode) ...[
@@ -1241,7 +1269,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   ],
                 ),
               ),
-            if (_step == 3 && result != null && graded != null) ...[
+            if (_step == 2 && _saved && result != null && graded != null) ...[
+              const SizedBox(height: 14),
               GlassCard(
                 padding: const EdgeInsets.all(16),
                 highlighted: true,
@@ -1331,13 +1360,6 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       ),
                     const SizedBox(height: 12),
                     _verdictGrid(graded),
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => setState(() => _step = 2),
-                      icon: const AppDuotoneIcon(
-                        PhosphorIcons.pencilSimpleDuotone,
-                      ),
-                      label: const Text('Review / correct readings'),
-                    ),
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -1526,6 +1548,57 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
 
   String _dateStr(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  /// Amber retake prompt for the Scan step. The failure dialog is
+  /// dismissible, so the reason for the failed read stays on screen next to a
+  /// one-tap retake.
+  Widget _retakeHint() => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.warning.withOpacity(.10),
+          border: Border.all(color: AppTheme.warning.withOpacity(.45)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const AppDuotoneIcon(
+              PhosphorIcons.warningCircle,
+              color: AppTheme.warning,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _scanHint!,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 3),
+                  const Text(
+                    'Retake the photo with the whole sheet in frame, all four '
+                    'corner marks visible, in even light.',
+                    style: TextStyle(fontSize: 11, color: AppTheme.muted),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _openCamera,
+                      icon: const AppDuotoneIcon(
+                        PhosphorIcons.cameraDuotone,
+                        size: 16,
+                      ),
+                      label: const Text('Retake photo'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
 
   Widget _chip(String label, Color color) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -1765,6 +1838,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                               _result = null;
                               _graded = null;
                               _activeRecordId = null;
+                              _saved = false;
                             }),
                     child: Center(
                       child: Container(
@@ -1992,7 +2066,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     setState(() {
       _busy = false;
       _batchProgress = null;
-      _step = 3;
+      _step = 2;
       _batchDone = items;
       _batchDoneOverlays = overlays;
       _batchMode = false;
