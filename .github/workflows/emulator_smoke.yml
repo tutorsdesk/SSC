@@ -71,10 +71,37 @@ jobs:
             APP_ID=com.tutorsdesk.app
             APK=build/app/outputs/flutter-apk/app-debug.apk
 
+            # The action returns as soon as sys.boot_completed is set, but the
+            # package manager can still be a few seconds behind on a cold AVD;
+            # installing into that gap fails with "Could not access the Package
+            # Manager". Wait for it to answer before installing.
+            for i in $(seq 1 60); do
+              if adb shell pm path android > /dev/null 2>&1; then
+                echo "package manager ready after ${i} poll(s)"
+                break
+              fi
+              sleep 2
+            done
+            { adb devices; adb shell getprop sys.boot_completed; adb shell df -h /data; } > device.log 2>&1
+
             # Already built by the previous step — install only.
             adb install -r "$APK" > install.log 2>&1
             INSTALL_RC=$?
-            tail -n 20 install.log
+            if [ "$INSTALL_RC" -ne 0 ]; then
+              echo "install failed ($INSTALL_RC); retrying once"
+              sleep 20
+              adb install -r "$APK" >> install.log 2>&1
+              INSTALL_RC=$?
+            fi
+            tail -n 30 install.log
+            # The step log is not always downloadable, so put the install
+            # output into the check annotations.
+            if [ "$INSTALL_RC" -ne 0 ]; then
+              python3 tool/ci_log_notice.py install.log "APK install" --error || true
+              python3 tool/ci_log_notice.py device.log "emulator state" || true
+            else
+              python3 tool/ci_log_notice.py install.log "APK install" || true
+            fi
 
             adb shell input keyevent KEYCODE_WAKEUP
             adb shell wm dismiss-keyguard
@@ -99,6 +126,7 @@ jobs:
             echo "mCurrentFocus: $FOCUS"
             echo "emulator_app_launch.png: ${PNG_BYTES:-0} bytes"
             echo "::notice title=app launch::$FOCUS; emulator_app_launch.png ${PNG_BYTES:-0} bytes"
+            python3 tool/ci_log_notice.py launch.log "monkey launch" || true
 
             exit $INSTALL_RC
 
