@@ -64,12 +64,24 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # The action's own recommended flags for a CI AVD: no window, no
+          # audio, software GPU, and no boot animation to wait through.
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             # Keep going after a failing step so the screenshot and the logs
             # are always produced; the install result still decides the job.
             set +e
             APP_ID=com.tutorsdesk.app
             APK=build/app/outputs/flutter-apk/app-debug.apk
+            # Proves in the check annotations that the emulator reached the
+            # script — a failure before this line is the AVD, not the app.
+            echo "::notice title=smoke script::started on $(uname -m)"
+
+            if [ ! -f "$APK" ]; then
+              echo "::error title=smoke script::missing $APK"
+              exit 1
+            fi
+            adb wait-for-device
 
             # The action returns as soon as sys.boot_completed is set, but the
             # package manager can still be a few seconds behind on a cold AVD;
