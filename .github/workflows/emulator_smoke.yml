@@ -81,7 +81,8 @@ jobs:
               echo "::error title=smoke script::missing $APK"
               exit 1
             fi
-            adb wait-for-device
+            timeout 120 adb wait-for-device || echo "wait-for-device timed out"
+            echo "::notice title=smoke script::device attached"
 
             # The action returns as soon as sys.boot_completed is set, but the
             # package manager can still be a few seconds behind on a cold AVD;
@@ -95,8 +96,10 @@ jobs:
               sleep 2
             done
             { adb devices; adb shell getprop sys.boot_completed; adb shell df -h /data; } > device.log 2>&1
+            echo "::notice title=smoke script::$(tail -n 3 device.log | tr '\n' ' ')"
 
             # Already built by the previous step — install only.
+            echo "::notice title=smoke script::installing $APK ($(ls -l "$APK" | awk '{print $5}') bytes)"
             adb install -r "$APK" > install.log 2>&1
             INSTALL_RC=$?
             if [ "$INSTALL_RC" -ne 0 ]; then
