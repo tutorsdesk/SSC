@@ -48,6 +48,14 @@ jobs:
       - name: Build debug APK
         run: flutter build apk --debug
 
+      # Without this the x86_64 AVD falls back to software emulation and never
+      # finishes booting inside the step timeout.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
       - name: Boot emulator, install the APK and capture the launch
         uses: reactivecircus/android-emulator-runner@v2
         with:
