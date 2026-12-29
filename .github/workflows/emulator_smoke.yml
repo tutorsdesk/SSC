@@ -6,7 +6,11 @@ on:
 
 jobs:
   emulator-test:
-    runs-on: ubuntu-latest
+    # Pinned on purpose: ubuntu-latest now tracks Ubuntu 26.04, where the
+    # Android emulator fails to start on this image (the step dies right after
+    # the AVD launch with no diagnostic). 24.04 is the image the rest of this
+    # repository already pins for tooling reasons.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
