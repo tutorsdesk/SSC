@@ -1742,10 +1742,13 @@ class OMrScanner {
             // one otherwise.
             err += 0.35;
           }
-          if (probe.blank.varMean > probe.grid.varMax * 0.5) {
+          if (probe.blank.varMean > probe.grid.varMax) {
             // The page's bottom strip carries the signature space — it must
-            // be far less structured than the grid strip. A shadowed blank
-            // strip stays low-variance, so this stays shadow-invariant too.
+            // not be denser than the grid strip. A shadowed blank strip
+            // stays low-variance, so this stays shadow-invariant too.
+            // Measured against the grid's *strongest* sample (not a
+            // fraction of it): the grid already carries ink in every
+            // column, so only a genuinely busier footer should vote.
             err += 0.6;
           }
           // Grid visibility: the printed grid is the only place on the
@@ -2474,7 +2477,7 @@ class OMrScanner {
         // *this* sheet size, not fixed pixel coordinates.
         final probe = _orientationProbe(geo, hHom, luma, ink, w, h);
         if (probe.grid.varMax < 100) err += 0.35;
-        if (probe.blank.varMean > probe.grid.varMax * 0.5) err += 0.6;
+        if (probe.blank.varMean > probe.grid.varMax) err += 0.6;
         if (probe.grid.inkMax < 0.15) err += 0.15 - probe.grid.inkMax;
         if (probe.identity.varMean * 2 < probe.mirror.varMean) err += 0.5;
       }

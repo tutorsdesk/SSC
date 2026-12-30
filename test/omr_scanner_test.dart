@@ -630,7 +630,12 @@ void main() {
         Offset(1420, 1930), // BR
       ]));
       expect(upright.ok, isTrue, reason: upright.error);
-      expect(upright.answers, answers);
+      expect(
+        upright.answers,
+        answers,
+        reason: 'upright read with rot=${_alignVote(upright)?.rot} — '
+            'probe ${upright.debug?['set0_probe']}',
+      );
       expect(upright.roll, '001234');
 
       // Page TL → photo BR, TR → BL, BL → TR, BR → TL: the sheet lies
@@ -642,7 +647,12 @@ void main() {
         Offset(180, 260),
       ]));
       expect(upsideDown.ok, isTrue, reason: upsideDown.error);
-      expect(upsideDown.answers, answers);
+      expect(
+        upsideDown.answers,
+        answers,
+        reason: 'upside down read with rot=${_alignVote(upsideDown)?.rot} — '
+            'probe ${upsideDown.debug?['set0_probe']}',
+      );
       expect(upsideDown.roll, '001234');
 
       // The grid side must score strictly better than the same fit turned
@@ -741,8 +751,7 @@ void main() {
       final lastMcq = at(geo.questionBubble(total, 0));
       final identity = at(geo.digitBubble(0, 0, 0));
       final setBox = at(geo.setBubble(0));
-      final footer =
-          at(Offset(OMrGeometry.pageW / 2, OMrGeometry.pageH - 100));
+      final footer = at(Offset(OMrGeometry.pageW / 2, OMrGeometry.pageH - 100));
       final workH = res.workHeight.toDouble();
       // Grid at the top, identity band in the middle, set box below it,
       // signature space at the bottom — a flipped mapping puts the grid

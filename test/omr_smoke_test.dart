@@ -301,7 +301,6 @@ void main() {
 
     // 1. The scan produced a real read.
     expect(res.ok, isTrue, reason: res.error);
-    expect(res.homography.length, 9);
     expect(res.workWidth, greaterThan(0));
     expect(res.workHeight, greaterThan(0));
 
@@ -322,6 +321,8 @@ void main() {
     );
 
     // 3. The bubbles were read back exactly as filled.
+    //    (The 4-point solver returns 8 coefficients: h8 is implicitly 1.)
+    expect(res.homography.length, 8);
     expect(res.answers, answers);
 
     // 4. Every identity readout is valid.
