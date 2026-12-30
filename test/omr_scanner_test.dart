@@ -360,14 +360,15 @@ class _Vote {
 }
 
 /// Parses the vote out of the scan's diagnostics entry
-/// (`rot=0 … g<gridVar>/<gridInk> b<blankVar> i<identityVar>/<mirrorVar>`).
+/// (`rot=0 … g<gridVar>/<gridInk> b<blankVar> i<identityVar>`, with a `!id`
+/// suffix when the identity guard voted against the candidate).
 _Vote? _alignVote(OmScanResult res) {
   final raw = res.debug?['alignProbe'];
   if (raw is! String) return null;
   final rot = RegExp(r'rot=([0-9])').firstMatch(raw);
   final grid = RegExp(r'g([0-9.]+)/([0-9.]+)').firstMatch(raw);
   final blank = RegExp(r'b([0-9.]+)').firstMatch(raw);
-  final ident = RegExp(r'i([0-9.]+)/').firstMatch(raw);
+  final ident = RegExp(r'i([0-9.]+)').firstMatch(raw);
   if (rot == null || grid == null || blank == null || ident == null) {
     return null;
   }
@@ -783,6 +784,158 @@ void main() {
       // Review flags are derived from the same numbers, never from a knob.
       final nearTie = OMrScanner.classifyRow(const [0.50, 0.40, 0.02, 0.0]);
       expect(nearTie.review, isTrue);
+    });
+  });
+
+  group('identity band vs signature footer', () {
+    // The bug this guards: the identity band was compared against *itself*
+    // reflected through the page centre, on the assumption that the
+    // reflection lands on the blank signature space. It only does for very
+    // short sheets. On the standard question counts it lands back on
+    // printed sheet, so the check measured print against print and could
+    // add its 0.5 penalty to a *correct* upright read.
+    test('the reflected identity band is never blank paper', () {
+      for (final t in const [20, 25, 30, 40, 50, 100]) {
+        final g = OMrGeometry(t);
+        for (final f in const [0.3, 0.7]) {
+          final y = g.identityTop + OMrGeometry.panelH * f;
+          final reflected = OMrGeometry.pageH - y;
+          expect(
+            reflected,
+            lessThan(g.setBottom),
+            reason: '${t}Q: the reflected probe y=${reflected.round()} '
+                'still sits on printed sheet (the set box ends at '
+                '${g.setBottom.round()}, the signature space starts below)',
+          );
+        }
+      }
+      // 30Q reflects back into the identity band it came from; 25Q / 50Q /
+      // 100Q (25 rows per column) reflect into the question grid.
+      final g30 = OMrGeometry(30);
+      for (final f in const [0.3, 0.7]) {
+        final reflected =
+            OMrGeometry.pageH - (g30.identityTop + OMrGeometry.panelH * f);
+        expect(reflected, greaterThanOrEqualTo(g30.identityTop));
+        expect(reflected, lessThanOrEqualTo(g30.identityBottom));
+      }
+      final g25 = OMrGeometry(25);
+      for (final f in const [0.3, 0.7]) {
+        final reflected =
+            OMrGeometry.pageH - (g25.identityTop + OMrGeometry.panelH * f);
+        expect(reflected, greaterThanOrEqualTo(OMrGeometry.questionsTop));
+        expect(reflected, lessThanOrEqualTo(g25.questionsBottom));
+      }
+    });
+
+    // Upright sheets must never be penalised by the identity guard, at any
+    // column count. 25Q / 50Q / 100Q print 25 rows per column, 30Q prints
+    // 15 of them in two columns.
+    for (final t in const [25, 30, 50, 100]) {
+      test('${t}Q upright read keeps the identity band printed', () async {
+        final ans = List<int>.generate(t, (i) => i % 4);
+        final page = _buildOmPage(
+          total: t,
+          answers: ans,
+          roll: '001234',
+          registration: '1234567890',
+          subject: '109',
+          setOption: 2,
+        );
+        final h = OMrScanner.homographyFrom4(_pageMarks(), const [
+          Offset(180, 260), // TL
+          Offset(1440, 200), // TR
+          Offset(220, 2010), // BL
+          Offset(1420, 1930), // BR
+        ])!;
+        final photo = _warp(page, h, 1600, 2200);
+        _shadeLeftToRight(photo, 0.55);
+
+        final res = await OMrScanner.scan(
+          img.encodeJpg(photo, quality: 92),
+          total: t,
+        );
+        expect(res.ok, isTrue, reason: res.error);
+        final align = res.debug?['alignProbe']?.toString() ?? '';
+        expect(align, startsWith('rot=0'), reason: align);
+        // The code's own verdict, not a re-run of its arithmetic: no `!id`
+        // on the candidate that was chosen.
+        expect(
+          align.contains('!id'),
+          isFalse,
+          reason: 'the identity guard penalised an upright ${t}Q read '
+              '— $align',
+        );
+        final vote = _alignVote(res);
+        expect(vote, isNotNull, reason: align);
+        final v = vote!;
+        // ... and the numbers the guard decides on: a printed band, a blank
+        // footer. 60 is the probe's bare-paper floor.
+        expect(
+          v.idVar,
+          greaterThanOrEqualTo(60),
+          reason: 'identity band read as bare paper (${v.idVar}) — $align',
+        );
+        expect(v.idVar * 2, greaterThan(v.blankVar), reason: align);
+
+        // The read itself still comes back clean.
+        expect(res.answers, ans);
+        expect(res.roll, '001234');
+        expect(res.registration, '1234567890');
+        expect(res.subjectCode, '109');
+        expect(res.setCode, 2);
+      });
+    }
+
+    // The guard is not decorative: bare paper where the identity band
+    // belongs, with printed structure in the signature space, is exactly
+    // the end-swap it looks for — and it votes against that candidate.
+    test('a bare identity band over a printed footer is penalised', () async {
+      const t = 30;
+      final ans = List<int>.generate(t, (i) => i % 4);
+      final geo = OMrGeometry(t);
+      final page = _buildOmPage(
+        total: t,
+        answers: ans,
+        roll: '001234',
+        subject: '109',
+        setOption: 2,
+      );
+      // Rub out the printed identity panels and put print in the signature
+      // space instead — the sheet read with its two ends swapped.
+      _fillRect(
+        page,
+        0,
+        geo.identityTop.round() - 4,
+        page.width,
+        OMrGeometry.panelH.round() + 8,
+        255,
+      );
+      _dotBand(
+        page,
+        yTop: 2189 - 45,
+        yBottom: 2189 + 45,
+        period: 14,
+        size: 4,
+        gray: 0,
+      );
+      final h = OMrScanner.homographyFrom4(_pageMarks(), const [
+        Offset(180, 260),
+        Offset(1440, 200),
+        Offset(220, 2010),
+        Offset(1420, 1930),
+      ])!;
+      final photo = _warp(page, h, 1600, 2200);
+      final res = await OMrScanner.scan(
+        img.encodeJpg(photo, quality: 92),
+        total: t,
+      );
+      final log = res.debug?['set0_probe']?.toString() ?? '';
+      expect(
+        RegExp(r'r0 [0-9.]+ g[0-9.]+/[0-9.]+ b[0-9.]+ i[0-9.]+ !id')
+            .hasMatch(log),
+        isTrue,
+        reason: 'no identity penalty on the upright candidate — $log',
+      );
     });
   });
 

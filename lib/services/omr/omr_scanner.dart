@@ -224,28 +224,73 @@ class _ProbeRegion {
   const _ProbeRegion(this.varMax, this.inkMax, this.varMean, this.inkMean);
 }
 
-/// The four regions the rotation vote compares — see
+/// The three regions the rotation vote compares — see
 /// [OMrScanner._orientationProbe].
 class _OrientationProbe {
   final _ProbeRegion grid;
   final _ProbeRegion blank;
   final _ProbeRegion identity;
-  final _ProbeRegion mirror;
 
   const _OrientationProbe({
     required this.grid,
     required this.blank,
     required this.identity,
-    required this.mirror,
   });
 
-  /// `g<var>/<ink> b<var> i<var>/<mirror>` — the numbers the vote used,
-  /// carried in the probe log and the scan diagnostics string.
+  /// A disc variance below this reads as bare paper. The printed identity
+  /// panels — frames, label rules and digit bubbles — sit well above it;
+  /// blank margins, a smooth shadow and the signature space sit below.
+  static const double barePaperVar = 60;
+
+  /// The identity band read as bare paper while the signature band below
+  /// the set box read printed: the sheet's two ends are swapped.
+  ///
+  /// This used to compare the band against *itself* reflected through the
+  /// page centre, which only lands on blank paper for very short sheets.
+  /// On a 30-question sheet the reflection lands back inside the identity
+  /// band (page y ≈ 1008 / 1197 of 1000…1472) and on a 20 / 25 / 40 / 50 /
+  /// 100-question sheet inside the question grid (y ≈ 536…961) — print
+  /// measured against print, which could add its 0.5 to the *correct*
+  /// upright candidate. [blank] is the signature footer the identity band
+  /// is compared against now: always blank on an upright sheet, always in
+  /// the same place, no reflection left to get wrong.
+  ///
+  /// The absolute floor is what keeps a printed or shadowed footer from
+  /// firing the guard on its own: a band carrying print can never read as
+  /// bare paper, however busy the footer is.
+  bool get identityOnBlankPaper =>
+      identity.varMean < barePaperVar && identity.varMean * 2 < blank.varMean;
+
+  /// Penalty for one candidate mapping. The question grid sits at the top
+  /// of the sheet and carries ink in every column; the signature space
+  /// under the set box stays blank.
+  double get penalty {
+    var err = 0.0;
+    if (grid.varMax < 100) {
+      // No grid structure at the top of the mapping — the strip is desk,
+      // blank paper or flat shadow, not the question grid. A 180°-flipped
+      // mapping can be numerically tied with the correct one otherwise.
+      err += 0.35;
+    }
+    if (blank.varMean > grid.varMax) {
+      // The footer must not be denser than the grid's *strongest* sample
+      // (not a fraction of it): the grid already carries ink in every
+      // column, so only a genuinely busier footer should vote.
+      err += 0.6;
+    }
+    if (grid.inkMax < 0.15) err += 0.15 - grid.inkMax; // grid not visible
+    if (identityOnBlankPaper) err += 0.5;
+    return err;
+  }
+
+  /// `g<var>/<ink> b<var> i<var>` — the numbers the vote used, carried in
+  /// the probe log and the scan diagnostics string. A `!id` suffix marks a
+  /// candidate the identity guard voted against.
   String get log =>
       'g${grid.varMax.toStringAsFixed(0)}/${grid.inkMax.toStringAsFixed(2)} '
       'b${blank.varMean.toStringAsFixed(0)} '
-      'i${identity.varMean.toStringAsFixed(0)}/'
-      '${mirror.varMean.toStringAsFixed(0)}';
+      'i${identity.varMean.toStringAsFixed(0)}'
+      '${identityOnBlankPaper ? ' !id' : ''}';
 }
 
 /// Photographed OMR sheet → answers.
@@ -1731,40 +1776,12 @@ class OMrScanner {
         err += centerDev;
 
         // Orientation probe — shadow-invariant, and measured where *this*
-        // sheet actually carries print (see [_orientationProbe]).
+        // sheet actually carries print (see [_orientationProbe], and
+        // [_OrientationProbe.penalty] for what each region votes).
         _OrientationProbe? probe;
         if (luma != null && ink != null && w > 0 && h > 0) {
           probe = _orientationProbe(geo, hHom, luma, ink, w, h);
-          if (probe.grid.varMax < 100) {
-            // No grid structure at the top of the mapping — the strip is
-            // desk, blank paper or flat shadow, not the question grid. A
-            // 180°-flipped mapping can be numerically tied with the correct
-            // one otherwise.
-            err += 0.35;
-          }
-          if (probe.blank.varMean > probe.grid.varMax) {
-            // The page's bottom strip carries the signature space — it must
-            // not be denser than the grid strip. A shadowed blank strip
-            // stays low-variance, so this stays shadow-invariant too.
-            // Measured against the grid's *strongest* sample (not a
-            // fraction of it): the grid already carries ink in every
-            // column, so only a genuinely busier footer should vote.
-            err += 0.6;
-          }
-          // Grid visibility: the printed grid is the only place on the
-          // sheet with ink in *every* column, so the strongest grid sample
-          // decides (a single faint column must not fail the alignment).
-          if (probe.grid.inkMax < 0.15) {
-            err += 0.15 - probe.grid.inkMax; // grid not visible at the top
-          }
-          // The identity band (roll / registration / subject) carries
-          // printed labels and digit bubbles; reflected through the page
-          // centre it lands on the blank footer. A half-as-structured band
-          // means the mapping has the sheet's two ends swapped — the case
-          // where a two-column sheet's blank top-right quadrant used to tip
-          // the vote to rot = 2. The 2× margin keeps a shadowed band from
-          // deciding the rotation on its own.
-          if (probe.identity.varMean * 2 < probe.mirror.varMean) err += 0.5;
+          err += probe.penalty;
         }
 
         // Prefer the unambiguous mark centres; distrust photo corners.
@@ -1799,9 +1816,12 @@ class OMrScanner {
   ///    (`max(setBottom + 60, pageH − 150)`), averaged across left, centre
   ///    and right, so a single signature, stamp or shadow cannot pass for
   ///    printed structure.
-  ///  * [identity] / [mirror] — the roll / registration / subject band and
-  ///    the same band reflected through the page centre, i.e. where it
-  ///    would sit if the sheet were turned 180°.
+  ///  * [identity] — the roll / registration / subject band, compared
+  ///    against [blank]: an upright sheet prints that band and leaves the
+  ///    signature space under the set box empty (see
+  ///    [_OrientationProbe.identityOnBlankPaper] for why its 180° image is
+  ///    *not* used as the blank reference — it lands on printed sheet for
+  ///    every standard question count).
   ///
   /// Probe disks are sized in page pixels and scaled through the
   /// homography: a fixed photo-pixel disk covers a different amount of
@@ -1878,16 +1898,11 @@ class OMrScanner {
         for (final panelX in panelXs)
           ui.Offset(panelX, geo.identityTop + OMrGeometry.panelH * fy),
     ];
-    final mirrorPts = <ui.Offset>[
-      for (final p in identityPts)
-        ui.Offset(OMrGeometry.pageW - p.dx, OMrGeometry.pageH - p.dy),
-    ];
 
     return _OrientationProbe(
       grid: region(gridPts),
       blank: region(blankPts),
       identity: region(identityPts),
-      mirror: region(mirrorPts),
     );
   }
 
@@ -2475,11 +2490,7 @@ class OMrScanner {
         // Same geometry-derived vote as _bestRotationHomography — the
         // printed grid, the blank signature band and the identity band of
         // *this* sheet size, not fixed pixel coordinates.
-        final probe = _orientationProbe(geo, hHom, luma, ink, w, h);
-        if (probe.grid.varMax < 100) err += 0.35;
-        if (probe.blank.varMean > probe.grid.varMax) err += 0.6;
-        if (probe.grid.inkMax < 0.15) err += 0.15 - probe.grid.inkMax;
-        if (probe.identity.varMean * 2 < probe.mirror.varMean) err += 0.5;
+        err += _orientationProbe(geo, hHom, luma, ink, w, h).penalty;
       }
       if (err < bestErr) {
         bestErr = err;
