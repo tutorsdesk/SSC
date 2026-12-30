@@ -94,6 +94,28 @@ void _letterBlob(img.Image im, int cx, int cy, int gray) {
   }
 }
 
+/// A tutor's red pen stroke — an annotation in the page margin, not print.
+///
+/// Deliberately thin and ragged (three short strokes, not a filled block):
+/// a clean rectangle in a corner quadrant could otherwise be mistaken for
+/// a corner mark.
+void _redScribble(img.Image im, int x, int y, int len) {
+  final px = im.getBytes();
+  for (var pass = 0; pass < 3; pass++) {
+    for (var i = 0; i < len; i++) {
+      for (var t = 0; t < 3; t++) {
+        final xx = x + i;
+        final yy = y + pass * 9 + (i ~/ 7) % 2 + t;
+        if (xx < 0 || yy < 0 || xx >= im.width || yy >= im.height) continue;
+        final k = (yy * im.width + xx) * 4;
+        px[k] = 210;
+        px[k + 1] = 40;
+        px[k + 2] = 50;
+      }
+    }
+  }
+}
+
 void _strokeRect(img.Image im, int x, int y, int w, int h, int t, int gray) {
   final px = im.getBytes();
   void line(int x0, int y0, int x1, int y1) {
@@ -124,6 +146,7 @@ img.Image _buildOmPage({
   required List<int> answers,
   Map<int, List<int>> doubles = const {},
   String roll = '',
+  String registration = '',
   String subject = '',
   int setOption = -1,
 }) {
@@ -176,7 +199,7 @@ img.Image _buildOmPage({
   }
 
   digitPanel(0, 6, roll);
-  digitPanel(1, 10, '');
+  digitPanel(1, 10, registration);
   digitPanel(2, 3, subject);
 
   for (var o = 0; o < 4; o++) {
@@ -323,6 +346,38 @@ double? _probeScore(OmScanResult res, int rot) {
   if (log is! String) return null;
   final m = RegExp('(?:^| )m15 r$rot ([0-9.]+)').firstMatch(log);
   return m == null ? null : double.parse(m.group(1)!);
+}
+
+/// One scan's alignment vote: the chosen rotation plus the probe numbers
+/// that decided it.
+class _Vote {
+  final int rot;
+  final double gridVar;
+  final double gridInk;
+  final double blankVar;
+  final double idVar;
+  const _Vote(this.rot, this.gridVar, this.gridInk, this.blankVar, this.idVar);
+}
+
+/// Parses the vote out of the scan's diagnostics entry
+/// (`rot=0 … g<gridVar>/<gridInk> b<blankVar> i<identityVar>/<mirrorVar>`).
+_Vote? _alignVote(OmScanResult res) {
+  final raw = res.debug?['alignProbe'];
+  if (raw is! String) return null;
+  final rot = RegExp(r'rot=([0-9])').firstMatch(raw);
+  final grid = RegExp(r'g([0-9.]+)/([0-9.]+)').firstMatch(raw);
+  final blank = RegExp(r'b([0-9.]+)').firstMatch(raw);
+  final ident = RegExp(r'i([0-9.]+)/').firstMatch(raw);
+  if (rot == null || grid == null || blank == null || ident == null) {
+    return null;
+  }
+  return _Vote(
+    int.parse(rot.group(1)!),
+    double.parse(grid.group(1)!),
+    double.parse(grid.group(2)!),
+    double.parse(blank.group(1)!),
+    double.parse(ident.group(1)!),
+  );
 }
 
 void main() {
@@ -613,6 +668,112 @@ void main() {
               '$downTwin',
         );
       }
+    });
+
+    // The field bug this guards: a 30-question sheet prints two columns in
+    // the left two thirds of the page, so the top-right quadrant is blank
+    // paper. The old fixed probes all sat in that quadrant's reach, and a
+    // 180°-flipped mapping (rot = 2) could win — every corner mark still
+    // locking dead centre, while the MCQ overlay landed on the middle
+    // Roll / Registration / Set boxes and the identity highlights fell into
+    // the blank footer.
+    test('two-column sheet with a blank top-right stays upright', () async {
+      final page = _buildOmPage(
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        registration: '1234567890',
+        subject: '109',
+        setOption: 2,
+      );
+      // A tutor's red note in the blank top-right margin. It is annotation,
+      // not print, and must never vote on the orientation.
+      _redScribble(page, 1180, 620, 130);
+
+      final h = OMrScanner.homographyFrom4(_pageMarks(), const [
+        Offset(180, 260), // TL
+        Offset(1440, 200), // TR
+        Offset(220, 2010), // BL
+        Offset(1420, 1930), // BR
+      ])!;
+      final photo = _warp(page, h, 1600, 2200);
+      // Uneven light across the sheet: the probe has to stay shadow-
+      // invariant, not just work under perfect studio light.
+      _shadeLeftToRight(photo, 0.55);
+
+      final res = await OMrScanner.scan(
+        img.encodeJpg(photo, quality: 92),
+        total: total,
+      );
+      expect(res.ok, isTrue, reason: res.error);
+
+      // The vote, and the evidence behind it. The grid band must be the
+      // structured one: a 180° read reports those two numbers the other way
+      // round, which is exactly the reported mis-orientation.
+      final vote = _alignVote(res);
+      expect(vote, isNotNull, reason: 'no alignment probe recorded');
+      final v = vote!;
+      expect(v.rot, 0, reason: 'sheet read upside down');
+      expect(v.gridVar, greaterThanOrEqualTo(100)); // grid found at the top
+      expect(v.gridInk, greaterThan(0.05)); // ... and it carries print
+      expect(
+        v.blankVar,
+        lessThan(v.gridVar * 0.5),
+        reason: 'the signature band read as structured as the grid',
+      );
+      expect(v.idVar, greaterThan(0));
+
+      // Readouts the identity highlights are drawn from.
+      expect(res.answers, answers);
+      expect(res.roll, '001234');
+      expect(res.registration, '1234567890');
+      expect(res.subjectCode, '109');
+      expect(res.setCode, 2);
+
+      // Where the overlay draws. MCQ markers come from questionBubble(),
+      // identity markers from digitBubble() — both mapped to the photo
+      // through the scan's own homography, exactly as the overlay does.
+      final geo = OMrGeometry(total);
+      Offset at(Offset pagePt) =>
+          OMrScanner.applyHomography(res.homography, pagePt);
+      final firstMcq = at(geo.questionBubble(1, 0));
+      final lastMcq = at(geo.questionBubble(total, 0));
+      final identity = at(geo.digitBubble(0, 0, 0));
+      final setBox = at(geo.setBubble(0));
+      final footer =
+          at(Offset(OMrGeometry.pageW / 2, OMrGeometry.pageH - 100));
+      final workH = res.workHeight.toDouble();
+      // Grid at the top, identity band in the middle, set box below it,
+      // signature space at the bottom — a flipped mapping puts the grid
+      // where the identity band is.
+      expect(firstMcq.dy, lessThan(workH * 0.25));
+      expect(lastMcq.dy, lessThan(workH * 0.55));
+      expect(identity.dy, greaterThan(lastMcq.dy));
+      expect(setBox.dy, greaterThan(identity.dy));
+      expect(footer.dy, greaterThan(workH * 0.75));
+      // Two columns: the grid (and every MCQ marker) stays left of the
+      // identity band's right-hand panel.
+      expect(firstMcq.dx, lessThan(res.workWidth * 0.55));
+      final subjectLeftEdge = at(
+        Offset(geo.subjectPanelX, geo.identityTop),
+      );
+      expect(lastMcq.dx, lessThan(subjectLeftEdge.dx));
+    });
+  });
+
+  group('fixed scan sensitivity', () {
+    // There is no ink-intensity screen: the scanner ships with these
+    // defaults and the adaptive mask absorbs the lighting. Pinned so a
+    // re-introduced "sensitivity" setting shows up in review instead of
+    // silently drifting the read.
+    test('thresholds are fixed defaults, not user settings', () {
+      expect(OMrScanner.fillThreshold, 0.45);
+      expect(OMrScanner.weakThreshold, 0.22);
+      expect(OMrScanner.minOptionMargin, 0.15);
+      // Review flags are derived from the same numbers, never from a knob.
+      final nearTie = OMrScanner.classifyRow(const [0.50, 0.40, 0.02, 0.0]);
+      expect(nearTie.review, isTrue);
     });
   });
 

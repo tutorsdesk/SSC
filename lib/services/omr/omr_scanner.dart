@@ -210,6 +210,44 @@ class OmGraded {
   double get percent => total == 0 ? 0 : correct * 100.0 / total;
 }
 
+/// What one probe region of the sheet measured, in photo pixels.
+///
+/// [varMax] / [inkMax] are the strongest sample (the grid carries ink in
+/// every column — one faint column must not fail an alignment), [varMean] /
+/// [inkMean] the average (a blank band is judged across the whole page so a
+/// single signature or shadow cannot pass for structure).
+class _ProbeRegion {
+  final double varMax;
+  final double inkMax;
+  final double varMean;
+  final double inkMean;
+  const _ProbeRegion(this.varMax, this.inkMax, this.varMean, this.inkMean);
+}
+
+/// The four regions the rotation vote compares — see
+/// [OMrScanner._orientationProbe].
+class _OrientationProbe {
+  final _ProbeRegion grid;
+  final _ProbeRegion blank;
+  final _ProbeRegion identity;
+  final _ProbeRegion mirror;
+
+  const _OrientationProbe({
+    required this.grid,
+    required this.blank,
+    required this.identity,
+    required this.mirror,
+  });
+
+  /// `g<var>/<ink> b<var> i<var>/<mirror>` — the numbers the vote used,
+  /// carried in the probe log and the scan diagnostics string.
+  String get log =>
+      'g${grid.varMax.toStringAsFixed(0)}/${grid.inkMax.toStringAsFixed(2)} '
+      'b${blank.varMean.toStringAsFixed(0)} '
+      'i${identity.varMean.toStringAsFixed(0)}/'
+      '${mirror.varMean.toStringAsFixed(0)}';
+}
+
 /// Photographed OMR sheet → answers.
 ///
 /// The pipeline:
@@ -225,6 +263,15 @@ class OMrScanner {
   OMrScanner._();
 
   /// Ink-ratio at or above which a bubble counts as filled.
+  ///
+  /// These two numbers are the scanner's entire "sensitivity", and they are
+  /// deliberately fixed [OMrScanner] constants: there is no ink-intensity /
+  /// threshold screen, slider or wizard step to tune them, and none should
+  /// be added back. The adaptive (Bradley–Roth) mask normalises every pixel
+  /// against its own neighbourhood, so lighting, phone, paper and pen
+  /// changes all land inside these defaults — a tutor gets an accurate read
+  /// with no setup step. [weakThreshold] is the "faint, check this" floor
+  /// behind [classifyRow]'s review flags.
   static const double fillThreshold = 0.45;
   static const double weakThreshold = 0.22;
 
@@ -692,6 +739,11 @@ class OMrScanner {
 
     List<double>? candidate;
     List<DetectedCorner>? winCorners;
+    // The winning candidate's probe line (chosen rot + grid / blank /
+    // identity scores) — copied into dbg and the diagnostics string below
+    // so a mis-oriented read can be traced without the device.
+    var alignRot = 0;
+    var alignProbe = '';
     var failReason =
         'Could not align the sheet (found $markCount of 4 corner marks). Keep it centered with a small margin, in even light, away from any other paper, and take the photo again.';
     for (var si = 0; si < cornerSets.length; si++) {
@@ -785,6 +837,9 @@ class OMrScanner {
       if (!precise) continue;
       candidate = cand;
       winCorners = csEff;
+      alignRot = rot;
+      alignProbe = solved.$4;
+      dbg['alignProbe'] = 'rot=$alignRot $alignProbe';
       break;
     }
     // A page returned by the document scanner is already straight and
@@ -932,7 +987,9 @@ class OMrScanner {
     // Ink diagnostics for the debug export: per-bubble ink the sampler
     // actually saw, so a "blank" can be judged — faint pen (low ink) vs.
     // misalignment (a neighbouring bubble holds the ink).
-    final diagLines = <String>[];
+    final diagLines = <String>[
+      if (alignProbe.isNotEmpty) 'align rot=$alignRot $alignProbe',
+    ];
     for (var no = 1; no <= total; no++) {
       final parts = <String>[];
       for (var o = 0; o < 4; o++) {
@@ -1500,10 +1557,13 @@ class OMrScanner {
   /// shift so every downstream gate checks the correspondence the fit
   /// actually used.
   /// Third field: a compact per-candidate score log (`m<mask> r<rot>
-  /// err=…` for every candidate that passed the shape gates) — recorded on
-  /// the result's debug map so a wrong-orientation read can be analyzed
-  /// without the device.
-  static (List<double>?, int, String) _bestRotationHomography(
+  /// err=…` plus the orientation probe numbers for every candidate that
+  /// passed the shape gates) — recorded on the result's debug map so a
+  /// wrong-orientation read can be analyzed without the device.
+  /// Fourth field: the winning candidate's line out of that log — the
+  /// chosen `rot` with the grid / blank / identity scores that decided it,
+  /// which the scan copies into its diagnostics string.
+  static (List<double>?, int, String, String) _bestRotationHomography(
     OMrGeometry geo,
     List<DetectedCorner> corners, [
     Uint8List? ink,
@@ -1547,6 +1607,7 @@ class OMrScanner {
     List<double>? bestH;
     var bestErr = 1e18;
     var bestRot = 0;
+    var bestLine = '';
     final probeLog = <String>[];
 
     for (var mask = 0; mask < 16; mask++) {
@@ -1669,66 +1730,162 @@ class OMrScanner {
         if (centerDev > 0.12) continue; // distorted fit — not a real sheet
         err += centerDev;
 
-        // Orientation probe — shadow-invariant. The question grid (top of
-        // the sheet) must be the more structured of the two probe regions:
-        // a raw ink ratio saturates under a shadow (a shaded blank margin
-        // reads "denser" than the bright grid), but the grid's luma
-        // variance — bubble outlines, numbers, filled inks — stays far
-        // above a blank or smoothly shaded area, so it survives shading.
+        // Orientation probe — shadow-invariant, and measured where *this*
+        // sheet actually carries print (see [_orientationProbe]).
+        _OrientationProbe? probe;
         if (luma != null && ink != null && w > 0 && h > 0) {
-          final gridH = geo.perColumn * OMrGeometry.rowH;
-          final halfGrid = gridH * 0.5;
-          final probeY = OMrGeometry.questionsTop +
-              (halfGrid < 60 ? 60 : (halfGrid > 240 ? 240 : halfGrid));
-          final top = applyHomography(
-            hHom,
-            ui.Offset(OMrGeometry.pageW / 2, probeY),
-          );
-          final bottom = applyHomography(
-            hHom,
-            const ui.Offset(OMrGeometry.pageW / 2, 2189),
-          );
-          final topVar = _diskVariance(luma, w, h, top.dx, top.dy, 24);
-          final botVar = _diskVariance(luma, w, h, bottom.dx, bottom.dy, 24);
-          if (topVar < 100) {
-            // No grid structure at the top — the strip is desk, blank paper
-            // or flat shadow, not the question grid. A 180°-flipped mapping
-            // can be numerically tied with the correct one otherwise.
+          probe = _orientationProbe(geo, hHom, luma, ink, w, h);
+          if (probe.grid.varMax < 100) {
+            // No grid structure at the top of the mapping — the strip is
+            // desk, blank paper or flat shadow, not the question grid. A
+            // 180°-flipped mapping can be numerically tied with the correct
+            // one otherwise.
             err += 0.35;
           }
-          if (botVar > topVar * 0.5) {
+          if (probe.blank.varMean > probe.grid.varMax * 0.5) {
             // The page's bottom strip carries the signature space — it must
             // be far less structured than the grid strip. A shadowed blank
             // strip stays low-variance, so this stays shadow-invariant too.
             err += 0.6;
           }
-          // Grid visibility: max over three grid columns — a single small
-          // disk can miss the row lines, which wrongly penalises a correct
-          // alignment (the grid has ink in every column).
-          double topInk = 0;
-          for (final qx in const [400.0, OMrGeometry.pageW / 2, 1254.0]) {
-            final pp = applyHomography(hHom, ui.Offset(qx, probeY));
-            final v = _inkRatio(ink, w, h, pp.dx, pp.dy, 24);
-            if (v > topInk) topInk = v;
-            if (topInk > 0.4) break; // clearly grid — no need to sample more
+          // Grid visibility: the printed grid is the only place on the
+          // sheet with ink in *every* column, so the strongest grid sample
+          // decides (a single faint column must not fail the alignment).
+          if (probe.grid.inkMax < 0.15) {
+            err += 0.15 - probe.grid.inkMax; // grid not visible at the top
           }
-          if (topInk < 0.15) {
-            err += 0.15 - topInk; // grid not visible at the top
-          }
+          // The identity band (roll / registration / subject) carries
+          // printed labels and digit bubbles; reflected through the page
+          // centre it lands on the blank footer. A half-as-structured band
+          // means the mapping has the sheet's two ends swapped — the case
+          // where a two-column sheet's blank top-right quadrant used to tip
+          // the vote to rot = 2. The 2× margin keeps a shadowed band from
+          // deciding the rotation on its own.
+          if (probe.identity.varMean * 2 < probe.mirror.varMean) err += 0.5;
         }
 
         // Prefer the unambiguous mark centres; distrust photo corners.
         err += paperAnchors * 0.05 + suspects * 0.3;
 
-        probeLog.add('m$mask r$rot ${err.toStringAsFixed(2)}');
+        final stats = probe == null ? '' : ' ${probe.log}';
+        final line = 'm$mask r$rot ${err.toStringAsFixed(2)}$stats';
+        probeLog.add(line);
         if (err < bestErr) {
           bestErr = err;
           bestH = hHom;
           bestRot = rot;
+          bestLine = line;
         }
       }
     }
-    return (bestH, bestRot, probeLog.join(' '));
+    return (bestH, bestRot, probeLog.join(' '), bestLine);
+  }
+
+  /// Orientation evidence for one candidate homography, measured on the
+  /// regions the printed sheet actually fills.
+  ///
+  /// Every probe point comes from [geo] — the geometry the sheet was
+  /// printed with — never from fixed pixel coordinates:
+  ///
+  ///  * [grid] — the centre of every printed question column
+  ///    (`columnX(col) + questionWidth / 2`) at three rows down the grid.
+  ///    The old fixed probes (400 / pageW·½ / 1254) assumed a sheet whose
+  ///    grid reached the right half of the page: a two-column 30-question
+  ///    sheet leaves that quadrant blank paper.
+  ///  * [blank] — the signature band under the set box
+  ///    (`max(setBottom + 60, pageH − 150)`), averaged across left, centre
+  ///    and right, so a single signature, stamp or shadow cannot pass for
+  ///    printed structure.
+  ///  * [identity] / [mirror] — the roll / registration / subject band and
+  ///    the same band reflected through the page centre, i.e. where it
+  ///    would sit if the sheet were turned 180°.
+  ///
+  /// Probe disks are sized in page pixels and scaled through the
+  /// homography: a fixed photo-pixel disk covers a different amount of
+  /// paper at every distance, and at close range it could fall between two
+  /// printed rows and read blank paper — enough for a correct upright fit
+  /// to lose the vote to a 180° one.
+  static _OrientationProbe _orientationProbe(
+    OMrGeometry geo,
+    List<double> hom,
+    Uint8List luma,
+    Uint8List ink,
+    int w,
+    int h,
+  ) {
+    const pageR = 32.0; // probe radius in page px, ~1.5 printed bubbles
+    double radiusAt(ui.Offset pagePt) {
+      final a = applyHomography(hom, pagePt);
+      final b = applyHomography(hom, ui.Offset(pagePt.dx + pageR, pagePt.dy));
+      final r = (b - a).distance;
+      if (!r.isFinite || r <= 0) return 0;
+      return r < 4 ? 4 : (r > 72 ? 72 : r);
+    }
+
+    _ProbeRegion region(List<ui.Offset> pts) {
+      var varMax = 0.0, inkMax = 0.0, varSum = 0.0, inkSum = 0.0;
+      var n = 0;
+      for (final pt in pts) {
+        final r = radiusAt(pt);
+        if (r <= 0) continue;
+        final c = applyHomography(hom, pt);
+        final v = _diskVariance(luma, w, h, c.dx, c.dy, r);
+        final i = _inkRatio(ink, w, h, c.dx, c.dy, r);
+        if (v > varMax) varMax = v;
+        if (i > inkMax) inkMax = i;
+        varSum += v;
+        inkSum += i;
+        n++;
+      }
+      if (n == 0) return const _ProbeRegion(0, 0, 0, 0);
+      return _ProbeRegion(varMax, inkMax, varSum / n, inkSum / n);
+    }
+
+    final gridTop = OMrGeometry.questionsTop + OMrGeometry.boxHeaderH;
+    final gridH = geo.perColumn * OMrGeometry.rowH;
+    // The middle row is the clamped mid-grid row the old probe used, so a
+    // ruling band printed across the grid still registers.
+    final halfGrid = gridH * 0.5;
+    final midRow = OMrGeometry.questionsTop +
+        (halfGrid < 60 ? 60.0 : (halfGrid > 240 ? 240.0 : halfGrid));
+    final gridRows = <double>[
+      gridTop + gridH * 0.15,
+      midRow,
+      gridTop + gridH * 0.85,
+    ];
+    final gridPts = <ui.Offset>[
+      for (var col = 0; col < geo.questionColumns; col++)
+        for (final y in gridRows)
+          ui.Offset(geo.columnX(col) + geo.questionWidth / 2, y),
+    ];
+
+    final blankY = math.max(geo.setBottom + 60, OMrGeometry.pageH - 150);
+    final blankPts = <ui.Offset>[
+      for (final fx in const [0.22, 0.5, 0.78])
+        ui.Offset(OMrGeometry.pageW * fx, blankY),
+    ];
+
+    final panelXs = <double>[
+      geo.rollPanelX + geo.rollPanelW / 2,
+      geo.registrationPanelX + geo.registrationPanelW / 2,
+      geo.subjectPanelX + geo.subjectPanelW / 2,
+    ];
+    final identityPts = <ui.Offset>[
+      for (final fy in const [0.3, 0.7])
+        for (final panelX in panelXs)
+          ui.Offset(panelX, geo.identityTop + OMrGeometry.panelH * fy),
+    ];
+    final mirrorPts = <ui.Offset>[
+      for (final p in identityPts)
+        ui.Offset(OMrGeometry.pageW - p.dx, OMrGeometry.pageH - p.dy),
+    ];
+
+    return _OrientationProbe(
+      grid: region(gridPts),
+      blank: region(blankPts),
+      identity: region(identityPts),
+      mirror: region(mirrorPts),
+    );
   }
 
   /// Alignment for a page a document scanner returned: the image is
@@ -2311,31 +2468,15 @@ class OMrScanner {
       final hHom = homographyFrom4(pagePts, qq);
       if (hHom == null) continue;
       var err = 0.0;
-      if (luma != null && ink != null) {
-        final gridH = geo.perColumn * OMrGeometry.rowH;
-        final halfGrid = gridH * 0.5;
-        final probeY = OMrGeometry.questionsTop +
-            (halfGrid < 60 ? 60 : (halfGrid > 240 ? 240 : halfGrid));
-        final top = applyHomography(
-          hHom,
-          ui.Offset(OMrGeometry.pageW / 2, probeY),
-        );
-        final bottom = applyHomography(
-          hHom,
-          const ui.Offset(OMrGeometry.pageW / 2, 2189),
-        );
-        final topVar = _diskVariance(luma, w, h, top.dx, top.dy, 24);
-        final botVar = _diskVariance(luma, w, h, bottom.dx, bottom.dy, 24);
-        if (topVar < 100) err += 0.35;
-        if (botVar > topVar * 0.5) err += 0.6;
-        double topInk = 0;
-        for (final qx in const [400.0, OMrGeometry.pageW / 2, 1254.0]) {
-          final pp = applyHomography(hHom, ui.Offset(qx, probeY));
-          final v = _inkRatio(ink, w, h, pp.dx, pp.dy, 24);
-          if (v > topInk) topInk = v;
-          if (topInk > 0.4) break;
-        }
-        if (topInk < 0.15) err += 0.15 - topInk;
+      if (luma != null && ink != null && w > 0 && h > 0) {
+        // Same geometry-derived vote as _bestRotationHomography — the
+        // printed grid, the blank signature band and the identity band of
+        // *this* sheet size, not fixed pixel coordinates.
+        final probe = _orientationProbe(geo, hHom, luma, ink, w, h);
+        if (probe.grid.varMax < 100) err += 0.35;
+        if (probe.blank.varMean > probe.grid.varMax * 0.5) err += 0.6;
+        if (probe.grid.inkMax < 0.15) err += 0.15 - probe.grid.inkMax;
+        if (probe.identity.varMean * 2 < probe.mirror.varMean) err += 0.5;
       }
       if (err < bestErr) {
         bestErr = err;

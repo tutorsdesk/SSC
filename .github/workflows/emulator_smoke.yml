@@ -5,6 +5,41 @@ on:
   workflow_dispatch:
 
 jobs:
+  omr-smoke:
+    # The OMR smoke check that must stay green: a synthetic 30-question
+    # sheet is scanned end to end on the plain Dart VM — orientation
+    # (rot 0), the answers off the bubbles, the roll / registration /
+    # subject / set readouts and the bands the on-screen highlights are
+    # drawn in. No AVD involved, so unlike the job below it is a real
+    # gate. build_apk.yml also runs it (it runs every test in test/).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: OMR scan smoke test
+        run: |
+          set -o pipefail
+          if ! flutter test test/omr_smoke_test.dart --reporter expanded \
+              2>&1 | tee omr-smoke.log; then
+            python3 tool/ci_annotations.py omr-smoke.log
+            exit 1
+          fi
+
+      - name: Upload OMR smoke log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omr-smoke
+          path: omr-smoke.log
+
   emulator-test:
     # Advisory only, on purpose. The AVD on these hosted runners currently
     # dies right after launch (the step exits 2 with nothing in the log, and

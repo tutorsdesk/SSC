@@ -191,6 +191,10 @@ class OMrGeometry {
   static final double setH = 26 * k;
   late final double setTop;
 
+  /// Bottom edge of the set-code box. Everything below it is the sheet's
+  /// blank signature space — the orientation probes rely on that.
+  double get setBottom => setTop + setH;
+
   /// Centre of set-code bubble [option] (0 = ক … 3 = ঘ).
   Offset setBubble(int option) {
     return Offset(margin + 96 * k + option * 14.0 * k, setTop + setH / 2);
