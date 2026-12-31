@@ -756,8 +756,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(0, 52),
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 22),
+                            padding: const EdgeInsets.symmetric(horizontal: 22),
                           ),
                           onPressed: c.busy || !c.initialized ? null : next,
                           icon: c.busy

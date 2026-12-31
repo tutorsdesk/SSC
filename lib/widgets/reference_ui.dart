@@ -577,9 +577,7 @@ class ReferenceStatusChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: emphasized
-              ? ReferencePalette.ink
-              : const Color(0xFFF2F2F2),
+          color: emphasized ? ReferencePalette.ink : const Color(0xFFF2F2F2),
           borderRadius: BorderRadius.circular(999),
         ),
         child: Text(
