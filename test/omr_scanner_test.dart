@@ -149,6 +149,10 @@ img.Image _buildOmPage({
   String registration = '',
   String subject = '',
   int setOption = -1,
+  // Printed rim thickness in page px. The real sheet prints a ~2 px
+  // stroke; a thicker one is how a worn or over-inked print looks, and it
+  // must never read as a filled bubble.
+  int rimStroke = 2,
 }) {
   final geo = OMrGeometry(total);
   final im = _canvas(OMrGeometry.pageW.round(), OMrGeometry.pageH.round(), 255);
@@ -174,7 +178,7 @@ img.Image _buildOmPage({
     for (var o = 0; o < 4; o++) {
       final p = geo.questionBubble(no, o);
       final x = p.dx.round(), y = p.dy.round();
-      _ring(im, x, y, r, 2, 90);
+      _ring(im, x, y, r, rimStroke.toDouble(), 90);
       if (filled.contains(o)) {
         _fillDisk(im, x, y, r * 0.82, 20);
       } else {
@@ -188,7 +192,7 @@ img.Image _buildOmPage({
       for (var d = 0; d < 10; d++) {
         final p = geo.digitBubble(panel, c, d);
         final x = p.dx.round(), y = p.dy.round();
-        _ring(im, x, y, r, 2, 90);
+        _ring(im, x, y, r, rimStroke.toDouble(), 90);
         if (c < digits.length && digits[c] == '$d') {
           _fillDisk(im, x, y, r * 0.82, 20);
         } else {
@@ -205,7 +209,7 @@ img.Image _buildOmPage({
   for (var o = 0; o < 4; o++) {
     final p = geo.setBubble(o);
     final x = p.dx.round(), y = p.dy.round();
-    _ring(im, x, y, r, 2, 90);
+    _ring(im, x, y, r, rimStroke.toDouble(), 90);
     if (setOption == o) {
       _fillDisk(im, x, y, r * 0.82, 20);
     } else {
@@ -246,6 +250,68 @@ img.Image _buildOmPage({
     _fillRect(im, x + 6, y + 5, pw - 12, 4, 60);
   }
   return im;
+}
+
+/// Where the sheet's ink moves to on its way to the camera: a slight
+/// barrel pull towards the page centre plus a page-curl wave across the
+/// width. Neither is something a projective 4-corner fit can absorb, so the
+/// panels between the marks end up a few pixels off the global fit — which
+/// is exactly the residual the per-panel refinement has to undo.
+Offset _curlAt(Offset p) {
+  final u = p.dx / OMrGeometry.pageW - 0.5;
+  final v = p.dy / OMrGeometry.pageH - 0.5;
+  final r2 = u * u + v * v;
+  return Offset(
+    -u * r2 * 20 + 1.5 * math.sin(2 * math.pi * v),
+    -v * r2 * 20 + 4.0 * math.sin(2 * math.pi * u),
+  );
+}
+
+/// Rasterises [page] as if it had curled: each output pixel takes the source
+/// pixel whose content moved onto it.
+img.Image _curlPage(img.Image page) {
+  final out = _canvas(page.width, page.height, 255);
+  final po = out.getBytes();
+  final pp = page.getBytes();
+  for (var y = 0; y < page.height; y++) {
+    for (var x = 0; x < page.width; x++) {
+      final d = _curlAt(Offset(x.toDouble(), y.toDouble()));
+      final sx = (x - d.dx).round();
+      final sy = (y - d.dy).round();
+      if (sx < 0 || sy < 0 || sx >= page.width || sy >= page.height) continue;
+      final s = (sy * page.width + sx) * 4;
+      final t = (y * page.width + x) * 4;
+      po[t] = pp[s];
+      po[t + 1] = pp[s + 1];
+      po[t + 2] = pp[s + 2];
+    }
+  }
+  return out;
+}
+
+/// A soft round luma change in photo space: positive is glare, negative is
+/// shadow. The falloff is quadratic, so a corner mark keeps its shape but
+/// loses (or gains) contrast unevenly across it.
+void _lumaSpot(img.Image im, Offset at, double radius, int delta) {
+  final px = im.getBytes();
+  final ri = radius.ceil();
+  final cx = at.dx.round(), cy = at.dy.round();
+  for (var dy = -ri; dy <= ri; dy++) {
+    final y = cy + dy;
+    if (y < 0 || y >= im.height) continue;
+    for (var dx = -ri; dx <= ri; dx++) {
+      final x = cx + dx;
+      if (x < 0 || x >= im.width) continue;
+      final d = math.sqrt((dx * dx + dy * dy).toDouble()) / radius;
+      if (d >= 1) continue;
+      final f = (1 - d) * (1 - d);
+      final i = (y * im.width + x) * 4;
+      for (var c = 0; c < 3; c++) {
+        final v = (px[i + c] + delta * f).round();
+        px[i + c] = v < 0 ? 0 : (v > 255 ? 255 : v);
+      }
+    }
+  }
 }
 
 /// Scatters the page pixels through homography [h] into a pw×ph photo.
@@ -936,6 +1002,200 @@ void main() {
         isTrue,
         reason: 'no identity penalty on the upright candidate — $log',
       );
+    });
+  });
+
+  group('panel refinement and corner lock', () {
+    const t = 30;
+    final ans = List<int>.generate(t, (i) => i % 4);
+    // The photo corners the rest of this file shoots with: a mild
+    // perspective, the way a phone is actually held over a sheet.
+    const shot = [
+      Offset(180, 260), // TL
+      Offset(1440, 200), // TR
+      Offset(220, 2010), // BL
+      Offset(1420, 1930), // BR
+    ];
+
+    test('a clean sheet keeps every panel on the global fit', () async {
+      final page = _buildOmPage(
+        total: t,
+        answers: ans,
+        roll: '001234',
+        registration: '1234567890',
+        subject: '109',
+        setOption: 2,
+      );
+      final h = OMrScanner.homographyFrom4(_pageMarks(), shot)!;
+      final photo = _warp(page, h, 1600, 2200);
+      final res = await OMrScanner.scan(
+        img.encodeJpg(photo, quality: 92),
+        total: t,
+      );
+      expect(res.ok, isTrue, reason: res.error);
+      final geo = OMrGeometry(t);
+      final keys = [
+        for (var col = 0; col < geo.questionColumns; col++)
+          OMrScanner.mcqPanelKey(col),
+        OMrScanner.panelRoll,
+        OMrScanner.panelRegistration,
+        OMrScanner.panelSubject,
+        OMrScanner.panelSet,
+      ];
+      for (final key in keys) {
+        expect(
+          res.panelShifts.containsKey(key),
+          isTrue,
+          reason: 'no shift reported for $key — ${res.panelShifts}',
+        );
+        final s = res.panelShift(key);
+        // Nothing to correct on a flat, evenly lit sheet: the refinement
+        // must not invent a shift and drag a good fit off the bubbles.
+        expect(s.dx.abs(), lessThanOrEqualTo(2.0), reason: '$key dx ${s.dx}');
+        expect(s.dy.abs(), lessThanOrEqualTo(2.0), reason: '$key dy ${s.dy}');
+      }
+      // The shifts are inspectable from the diagnostics, too.
+      expect(
+        res.inkDiag?.any((l) => l.startsWith('panels ')) ?? false,
+        isTrue,
+        reason: '${res.inkDiag?.take(2)}',
+      );
+      expect(res.debug?['recenter']?.toString() ?? '', startsWith('ok 4/4'));
+      expect(res.answers, ans);
+      expect(res.roll, '001234');
+      expect(res.registration, '1234567890');
+      expect(res.subjectCode, '109');
+      expect(res.setCode, 2);
+    });
+
+    // A curled sheet with glare over the top-left mark and shadow under the
+    // bottom-right one: the two things that used to put a mark's centre off
+    // and drag the whole grid with it. Every panel still has to land on its
+    // printed bubbles.
+    test('curled sheet under glare and shadow still reads exactly', () async {
+      final page = _buildOmPage(
+        total: t,
+        answers: ans,
+        roll: '001234',
+        registration: '1234567890',
+        subject: '109',
+        setOption: 2,
+      );
+      final hTrue = OMrScanner.homographyFrom4(_pageMarks(), shot)!;
+      final photo = _warp(_curlPage(page), hTrue, 1600, 2200);
+      _lumaSpot(photo, shot[0], 260, 55); // glare over TL
+      _lumaSpot(photo, shot[3], 300, -80); // shadow under BR
+
+      final res = await OMrScanner.scan(
+        img.encodeJpg(photo, quality: 92),
+        total: t,
+      );
+      expect(res.ok, isTrue, reason: res.error);
+      expect(res.answers, ans);
+      expect(res.roll, '001234');
+      expect(res.registration, '1234567890');
+      expect(res.subjectCode, '109');
+      expect(res.setCode, 2);
+      // All four marks were re-centred on their own squares, not just
+      // thresholded once for the whole page.
+      expect(
+        res.debug?['recenter']?.toString() ?? '',
+        startsWith('ok 4/4'),
+        reason: '${res.debug?['recenter']}',
+      );
+
+      // Where the curl actually put each bubble, and what the sampler's
+      // mapping predicts for it. Every panel must sit within a fraction of
+      // the printed radius (16.7 page px) of the true centre — with the
+      // measured shift applied, never further off than without it.
+      final geo = OMrGeometry(t);
+      Offset trueAt(Offset p) =>
+          OMrScanner.applyHomography(hTrue, p + _curlAt(p));
+      final panels = <String, List<Offset>>{
+        for (var col = 0; col < geo.questionColumns; col++)
+          OMrScanner.mcqPanelKey(col): [
+            for (var no = 1; no <= t; no++)
+              if ((no - 1) ~/ geo.perColumn == col)
+                for (var o = 0; o < 4; o++) geo.questionBubble(no, o),
+          ],
+        OMrScanner.panelRoll: [
+          for (var c = 0; c < 6; c++)
+            for (var d = 0; d < 10; d++) geo.digitBubble(0, c, d),
+        ],
+        OMrScanner.panelRegistration: [
+          for (var c = 0; c < 10; c++)
+            for (var d = 0; d < 10; d++) geo.digitBubble(1, c, d),
+        ],
+        OMrScanner.panelSubject: [
+          for (var c = 0; c < 3; c++)
+            for (var d = 0; d < 10; d++) geo.digitBubble(2, c, d),
+        ],
+        OMrScanner.panelSet: [
+          for (var o = 0; o < 4; o++) geo.setBubble(o),
+        ],
+      };
+      var biggest = 0.0;
+      for (final e in panels.entries) {
+        final shift = res.panelShift(e.key);
+        biggest = math.max(biggest, shift.distance);
+        var after = 0.0, before = 0.0;
+        for (final p in e.value) {
+          final truth = trueAt(p);
+          final zero = OMrScanner.applyHomography(res.homography, p);
+          final moved = OMrScanner.applyHomography(
+            res.homography,
+            Offset(p.dx + shift.dx, p.dy + shift.dy),
+          );
+          before += (zero - truth).distance;
+          after += (moved - truth).distance;
+        }
+        final n = e.value.length;
+        final off = after / n / res.scale;
+        final off0 = before / n / res.scale;
+        expect(
+          off,
+          lessThanOrEqualTo(5.0),
+          reason: '${e.key}: bubbles sit ${off.toStringAsFixed(2)} page px '
+              'off their true centres (${off0.toStringAsFixed(2)} without '
+              'the shift)',
+        );
+        // A panel whose true offset is sub-pixel can be left a pixel worse
+        // by the 1 px search grid; it must never be *meaningfully* worse.
+        expect(
+          off,
+          lessThanOrEqualTo(off0 + 1.5),
+          reason: '${e.key}: the shift moved the panel further off '
+              '(${off.toStringAsFixed(2)} vs ${off0.toStringAsFixed(2)} px)',
+        );
+      }
+      // The refinement has to have done something real on this sheet.
+      expect(
+        biggest,
+        greaterThanOrEqualTo(1.5),
+        reason: 'no panel moved — shifts ${res.panelShifts}',
+      );
+    });
+
+    // A worn or over-inked print draws a thick rim. The fill sample must
+    // stay inside the circle, so that ring cannot pass for a student's mark.
+    test('a thick printed rim does not read as a mark', () async {
+      final blank = List<int>.filled(t, -1);
+      final page = _buildOmPage(
+        total: t,
+        answers: blank,
+        setOption: -1,
+        rimStroke: 5,
+      );
+      final h = OMrScanner.homographyFrom4(_pageMarks(), shot)!;
+      final photo = _warp(page, h, 1600, 2200);
+      final res = await OMrScanner.scan(
+        img.encodeJpg(photo, quality: 92),
+        total: t,
+      );
+      expect(res.ok, isTrue, reason: res.error);
+      expect(res.answers, blank);
+      expect(res.setCode, -1);
+      expect(res.reviewCount, 0);
     });
   });
 

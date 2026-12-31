@@ -69,6 +69,26 @@ class OmScanResult {
   final int workHeight;
   final String? error;
 
+  /// Residual page-pixel shift measured for every printed panel after the
+  /// global 4-corner fit: `col0`, `col1`, … for the MCQ columns, then
+  /// `roll`, `reg`, `subj` and `set` (see [OMrScanner.mcqPanelKey] and the
+  /// `panel*` keys). Sampling adds it to the page point before mapping, and
+  /// the drawn overlay applies the same shift, so a slightly curled sheet
+  /// still marks the printed bubble instead of a point a few pixels away.
+  ///
+  /// A panel whose measured shift did not beat the global fit by a clear
+  /// margin is stored as (0, 0). Empty for failed scans and for results
+  /// built before this field existed.
+  final Map<String, List<double>> panelShifts;
+
+  /// [panelShifts] for [panel] as an offset — zero when the panel kept the
+  /// global fit.
+  ui.Offset panelShift(String panel) {
+    final v = panelShifts[panel];
+    if (v == null || v.length < 2) return ui.Offset.zero;
+    return ui.Offset(v[0], v[1]);
+  }
+
   /// Alignment diagnostics captured at the moment of failure — the debug
   /// export writes them out so an unreadable photo can be analyzed against
   /// the exact corners and homography the app saw, without the phone.
@@ -105,6 +125,7 @@ class OmScanResult {
     this.inkDiag,
     this.rectifiedJpeg,
     this.needsReview = const [],
+    this.panelShifts = const {},
   });
 
   /// True when question [index] (0-based) should be reviewed by the tutor.
@@ -160,6 +181,7 @@ class OmScanResult {
       debug: debug,
       inkDiag: inkDiag,
       rectifiedJpeg: rectifiedJpeg,
+      panelShifts: panelShifts,
       // A teacher override is an explicit decision: its flag is cleared.
       needsReview: [
         for (var i = 0; i < next.length; i++)
@@ -293,6 +315,39 @@ class _OrientationProbe {
       '${identityOnBlankPaper ? ' !id' : ''}';
 }
 
+/// One printed panel's residual shift — the small page-space translation
+/// that puts its bubbles back on their printed centres after the global
+/// 4-corner homography (see [OMrScanner._refinePanel]).
+///
+/// [score] is the printed-rim correlation at ([dx], [dy]) and [base] the
+/// same correlation at no shift at all; a shift is only kept when it beats
+/// the global fit by a measurable margin, so a well-aligned panel stays
+/// exactly where the homography put it.
+class _PanelShift {
+  final String key;
+  final double dx;
+  final double dy;
+  final double score;
+  final double base;
+  final bool accepted;
+
+  const _PanelShift(
+    this.key,
+    this.dx,
+    this.dy,
+    this.score,
+    this.base, {
+    required this.accepted,
+  });
+
+  /// `+1.0,-2.0 (0.72>0.61)` — page px, then the rim score against the
+  /// global fit's own score.
+  String get log =>
+      '${dx.toStringAsFixed(1)},${dy.toStringAsFixed(1)} '
+      '(${score.toStringAsFixed(2)}>${base.toStringAsFixed(2)}'
+      '${accepted ? '' : ' kept 0,0'})';
+}
+
 /// Photographed OMR sheet → answers.
 ///
 /// The pipeline:
@@ -334,6 +389,30 @@ class OMrScanner {
 
   /// Digit column must beat its runner-up by this much to be read.
   static const double digitMargin = 0.12;
+
+  // ── Per-panel refinement keys (see [OmScanResult.panelShifts]) ──────
+  /// Roll-number panel (6 digit columns).
+  static const String panelRoll = 'roll';
+
+  /// Registration-number panel (10 digit columns).
+  static const String panelRegistration = 'reg';
+
+  /// Subject-code panel (3 digit columns).
+  static const String panelSubject = 'subj';
+
+  /// Set-code box (ক / খ / গ / ঘ).
+  static const String panelSet = 'set';
+
+  /// Corner names for diagnostics, in the TL / TR / BL / BR order shared
+  /// by [OMrGeometry.markCenter] and the detected-corner lists.
+  static const List<String> _markNames = ['TL', 'TR', 'BL', 'BR'];
+
+  /// Key of MCQ column [col] (0-based) — `col0`, `col1`, …
+  ///
+  /// Each printed column is refined on its own: a curled sheet shifts the
+  /// right-hand columns further than the left, so one page-wide correction
+  /// cannot serve them all.
+  static String mcqPanelKey(int col) => 'col$col';
 
   /// Decides one question row (ink ratio per option A–D).
   /// Returns the answer code (0–3, -1 blank, -2 double-marked) and whether
@@ -731,10 +810,9 @@ class OMrScanner {
       );
     }
 
-    const _cornerNames = ['TL', 'TR', 'BL', 'BR'];
     dbg['corners'] = [
       for (var k = 0; k < 4; k++)
-        '${_cornerNames[k]}: ${corners[k].point.dx.toStringAsFixed(1)},'
+        '${_markNames[k]}: ${corners[k].point.dx.toStringAsFixed(1)},'
             '${corners[k].point.dy.toStringAsFixed(1)} '
             'mark=${corners[k].fromMark} '
             'edgeSuspect=${corners[k].edgeSuspect} '
@@ -869,7 +947,7 @@ class OMrScanner {
         final res = math.sqrt(dxx * dxx + dyy * dyy);
         final tol = math.max(csEff[k].blobDiag * 3, sc * 15);
         setRes.add(
-          '${_cornerNames[k]} ${res.isFinite ? res.toStringAsFixed(1) : 'NON-FINITE'} (tol ${tol.toStringAsFixed(1)})',
+          '${_markNames[k]} ${res.isFinite ? res.toStringAsFixed(1) : 'NON-FINITE'} (tol ${tol.toStringAsFixed(1)})',
         );
         if (!res.isFinite || res > tol) {
           precise = false;
@@ -978,7 +1056,7 @@ class OMrScanner {
       final residual = math.sqrt(dx * dx + dy * dy);
       final tolerance = math.max(guardCorners[k].blobDiag * 3, scale * 15);
       dbgFinal.add(
-        '${_cornerNames[k]} ${residual.isFinite ? residual.toStringAsFixed(1) : 'NON-FINITE'} (tol ${tolerance.toStringAsFixed(1)})',
+        '${_markNames[k]} ${residual.isFinite ? residual.toStringAsFixed(1) : 'NON-FINITE'} (tol ${tolerance.toStringAsFixed(1)})',
       );
     }
     dbg['finalMarkResiduals'] = dbgFinal.join(' | ');
@@ -1006,8 +1084,65 @@ class OMrScanner {
       }
     }
 
-    final rawR = bubbleR * 0.55;
+    // ── 4b. re-centre the corner marks ─────────────────────────────
+    // Done *before* the grid is sampled: a mark biased by glare or shadow
+    // skews the whole mapping, and no per-panel shift can put a global
+    // skew back. Falls back to the coarse fit whenever the four squares
+    // cannot all be found cleanly (the reason lands in dbg['recenter']).
+    final recentred = _recenterHomography(
+      homography,
+      pixels,
+      w,
+      h,
+      scale,
+      guardCorners,
+      dbg,
+    );
+    final hom = recentred ?? homography;
+    final scl = _pageScale(hom);
+    dbg['homography'] = hom.map((v) => v.toStringAsFixed(5)).join(', ');
+    dbg['scale'] = scl.toStringAsFixed(4);
+    final bubbleRF = OMrGeometry.bubbleRadiusPx * scl;
+    final rawR = bubbleRF * 0.55;
     final sampleR = rawR < 3.5 ? 3.5 : (rawR > 22.0 ? 22.0 : rawR);
+
+    // ── 4c. per-panel residual refinement ──────────────────────────
+    // The global fit is exact on the four marks and only approximate
+    // between them; every printed panel gets its own clamped (dx, dy),
+    // correlated on the printed circle rims (see _refinePanel).
+    final panelShifts = <String, List<double>>{};
+    final shiftLog = <String>[];
+    {
+      final panels = <MapEntry<String, List<ui.Offset>>>[
+        for (var col = 0; col < geo.questionColumns; col++)
+          MapEntry(mcqPanelKey(col), _mcqPanelPoints(geo, col)),
+        MapEntry(panelRoll, _digitPanelPoints(geo, 0, 6)),
+        MapEntry(panelRegistration, _digitPanelPoints(geo, 1, 10)),
+        MapEntry(panelSubject, _digitPanelPoints(geo, 2, 3)),
+        MapEntry(
+          panelSet,
+          <ui.Offset>[for (var o = 0; o < 4; o++) geo.setBubble(o)],
+        ),
+      ];
+      for (final e in panels) {
+        final r = _refinePanel(e.key, e.value, hom, struct, w, h, scl);
+        panelShifts[e.key] = <double>[r.dx, r.dy];
+        shiftLog.add('${e.key} ${r.log}');
+      }
+      dbg['panelShifts'] = panelShifts;
+    }
+
+    // Page point → image point with the panel's measured residual applied.
+    ui.Offset onPanel(ui.Offset pagePt, String panel) {
+      final shift = panelShifts[panel];
+      if (shift == null || (shift[0] == 0 && shift[1] == 0)) {
+        return applyHomography(hom, pagePt);
+      }
+      return applyHomography(
+        hom,
+        ui.Offset(pagePt.dx + shift[0], pagePt.dy + shift[1]),
+      );
+    }
 
     // ── 5. sample every bubble ─────────────────────────────────────
     final answers = List<int>.filled(total, -1);
@@ -1015,9 +1150,10 @@ class OMrScanner {
     final inks = <List<double>>[];
     for (var no = 1; no <= total; no++) {
       final row = <double>[];
+      final key = mcqPanelKey((no - 1) ~/ geo.perColumn);
       for (var o = 0; o < 4; o++) {
-        final p = applyHomography(homography, geo.questionBubble(no, o));
-        row.add(_inkRatio(ink, w, h, p.dx, p.dy, sampleR));
+        final p = onPanel(geo.questionBubble(no, o), key);
+        row.add(_bubbleFill(ink, w, h, p.dx, p.dy, bubbleRF, sampleR));
       }
       inks.add(row);
       // Noise never pushes two options past fillThreshold on a blank row,
@@ -1034,6 +1170,9 @@ class OMrScanner {
     // misalignment (a neighbouring bubble holds the ink).
     final diagLines = <String>[
       if (alignProbe.isNotEmpty) 'align rot=$alignRot $alignProbe',
+      // Per-panel residuals the sampler used — inspectable from a field
+      // scan, page px and rim score against the global fit.
+      'panels ${shiftLog.join(' | ')}',
     ];
     for (var no = 1; no <= total; no++) {
       final parts = <String>[];
@@ -1047,14 +1186,16 @@ class OMrScanner {
     }
 
     final digitDiag = <String>[];
-    String readDigits(int panel, int cols) {
+    String readDigits(int panel, int cols, String panelKey) {
       final scores = <List<double>>[];
       final colDiag = <String>[];
       for (var c = 0; c < cols; c++) {
         final row = <double>[];
         for (var d = 0; d < 10; d++) {
-          final p = applyHomography(homography, geo.digitBubble(panel, c, d));
-          row.add(_inkRatio(ink, w, h, p.dx, p.dy, sampleR * 0.9));
+          final p = onPanel(geo.digitBubble(panel, c, d), panelKey);
+          row.add(
+            _bubbleFill(ink, w, h, p.dx, p.dy, bubbleRF, sampleR * 0.9),
+          );
         }
         scores.add(row);
         final order = [for (var d = 0; d < 10; d++) d]
@@ -1067,9 +1208,9 @@ class OMrScanner {
       return composeDigits(scores);
     }
 
-    final roll = readDigits(0, 6);
-    final registration = readDigits(1, 10);
-    final subjectCode = readDigits(2, 3);
+    final roll = readDigits(0, 6, panelRoll);
+    final registration = readDigits(1, 10, panelRegistration);
+    final subjectCode = readDigits(2, 3, panelSubject);
 
     var setCode = -1;
     final setDiag = <String>[];
@@ -1077,8 +1218,8 @@ class OMrScanner {
       var best = -1;
       var bestR = 0.0, secondR = 0.0;
       for (var o = 0; o < 4; o++) {
-        final p = applyHomography(homography, geo.setBubble(o));
-        final r = _inkRatio(ink, w, h, p.dx, p.dy, sampleR);
+        final p = onPanel(geo.setBubble(o), panelSet);
+        final r = _bubbleFill(ink, w, h, p.dx, p.dy, bubbleRF, sampleR);
         setDiag.add('${'কখগঘ'[o]}=${r.toStringAsFixed(2)}');
         if (r > bestR) {
           secondR = bestR;
@@ -1100,7 +1241,7 @@ class OMrScanner {
     // scanner's camera crop. Runs in-isolate; a failed warp simply keeps
     // the original-photo overlay.
     final rectifiedCrop = !rectified
-        ? rectifiedJpeg(srcBytes, srcW, srcH, w, h, homography)
+        ? rectifiedJpeg(srcBytes, srcW, srcH, w, h, hom)
         : null;
 
     return OmScanResult._(
@@ -1113,13 +1254,14 @@ class OMrScanner {
       subjectCode: subjectCode,
       setCode: setCode,
       photoCorners: corners,
-      homography: homography,
-      scale: scale,
+      homography: hom,
+      scale: scl,
       workWidth: w,
       workHeight: h,
       inkDiag: diagLines,
       debug: dbg,
       rectifiedJpeg: rectifiedCrop,
+      panelShifts: panelShifts,
     );
   }
 
@@ -1906,6 +2048,340 @@ class OMrScanner {
     );
   }
 
+  // ── Per-panel local refinement ─────────────────────────────────────
+  //
+  // The 4-corner homography is a *coarse* alignment: it is exact at the
+  // four printed marks and only approximately right anywhere else. A real
+  // sheet is never perfectly flat — barrel distortion from the lens, page
+  // curl in the middle of the page, a phone held a few degrees off — so a
+  // panel in the middle of the sheet can sit several pixels away from
+  // where the projective map puts it. Several pixels is a third of a
+  // bubble: enough to sample a rim instead of a fill, or the blank paper
+  // beside a mark.
+  //
+  // Each printed panel therefore gets its own small (dx, dy), found by
+  // correlating the *printed circle rims* of that panel against the
+  // structure mask. Only the rim band is sampled, never the inside of a
+  // bubble, so a filled answer cannot drag the offset towards itself.
+
+  /// Twelve directions on the printed rim, with their cosines and sines
+  /// precomputed: the search evaluates hundreds of shifts per panel, so
+  /// this keeps the inner loop a multiplication instead of a trig call.
+  static const int _rimSteps = 12;
+  static final Float64List _rimCos = Float64List.fromList(
+    [for (var i = 0; i < _rimSteps; i++) math.cos(i * math.pi / 6)],
+  );
+  static final Float64List _rimSin = Float64List.fromList(
+    [for (var i = 0; i < _rimSteps; i++) math.sin(i * math.pi / 6)],
+  );
+
+  /// Dark fraction along the printed rims of [pts], sampled through [hom]
+  /// after shifting every point by ([dx], [dy]) page pixels.
+  ///
+  /// The band covers the rim stroke and nothing else: the inside of the
+  /// bubble is deliberately skipped, so whether a student filled it in
+  /// does not change the score.
+  static double _rimScore(
+    Uint8List mask,
+    int w,
+    int h,
+    List<double> hom,
+    List<ui.Offset> pts,
+    double rimR,
+    double band,
+    double dx,
+    double dy,
+  ) {
+    var hit = 0, n = 0;
+    for (final p in pts) {
+      final c = applyHomography(hom, ui.Offset(p.dx + dx, p.dy + dy));
+      if (!c.dx.isFinite || !c.dy.isFinite) continue;
+      for (var a = 0; a < _rimSteps; a++) {
+        final ct = _rimCos[a], st = _rimSin[a];
+        for (var k = -1; k <= 1; k++) {
+          final r = rimR + k * band;
+          final x = (c.dx + ct * r).round();
+          final y = (c.dy + st * r).round();
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          n++;
+          if (mask[y * w + x] == 1) hit++;
+        }
+      }
+    }
+    return n == 0 ? 0 : hit / n;
+  }
+
+  /// Bubble centres of MCQ column [col], in page pixels.
+  static List<ui.Offset> _mcqPanelPoints(OMrGeometry geo, int col) {
+    final out = <ui.Offset>[];
+    for (var no = 1; no <= geo.total; no++) {
+      if ((no - 1) ~/ geo.perColumn != col) continue;
+      for (var o = 0; o < 4; o++) {
+        out.add(geo.questionBubble(no, o));
+      }
+    }
+    return out;
+  }
+
+  /// Bubble centres of identity panel [panel] (0 = roll, 1 = registration,
+  /// 2 = subject), in page pixels.
+  static List<ui.Offset> _digitPanelPoints(
+    OMrGeometry geo,
+    int panel,
+    int cols,
+  ) {
+    return <ui.Offset>[
+      for (var c = 0; c < cols; c++)
+        for (var d = 0; d < 10; d++) geo.digitBubble(panel, c, d),
+    ];
+  }
+
+  /// Measures one panel's residual shift in page pixels.
+  ///
+  /// Search order: every candidate on a 2 px grid across ±12 px, then a
+  /// 1 px sub-step around the coarse winner. [struct] (print *and* student
+  /// ink) is the mask to correlate against — the printed rim is template
+  /// ink, which the student-ink mask filters out as drop-out, so the rims
+  /// would be invisible to it on a real printed sheet.
+  static _PanelShift _refinePanel(
+    String key,
+    List<ui.Offset> pts,
+    List<double> hom,
+    Uint8List struct,
+    int w,
+    int h,
+    double scale,
+  ) {
+    final rimR = OMrGeometry.bubbleRadiusPx * scale;
+    // The source sheet prints the rim as a 2 px stroke; ±1 page px of
+    // tolerance covers a soft lens and the mask's own dilation.
+    final band = math.max(0.9, 1.2 * scale);
+    if (rimR < 4 || pts.length < 2) {
+      return _PanelShift(key, 0, 0, 0, 0, accepted: false);
+    }
+    // A panel's offset is one number, so a spread of ~40 rims measures it
+    // exactly as well as all 400 do and keeps the search affordable.
+    final stride = (pts.length / 40).ceil();
+    final use = <ui.Offset>[
+      for (var i = 0; i < pts.length; i += stride) pts[i],
+    ];
+    double score(double dx, double dy) =>
+        _rimScore(struct, w, h, hom, use, rimR, band, dx, dy);
+    final base = score(0, 0);
+    var bestX = 0.0, bestY = 0.0, best = base;
+    const span = 12.0, step = 2.0;
+    for (var x = -span; x <= span; x += step) {
+      for (var y = -span; y <= span; y += step) {
+        if (x == 0 && y == 0) continue;
+        final s = score(x, y);
+        if (s > best) {
+          best = s;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+    final coarseX = bestX, coarseY = bestY;
+    for (var i = -2; i <= 2; i++) {
+      for (var j = -2; j <= 2; j++) {
+        final x = coarseX + i.toDouble(), y = coarseY + j.toDouble();
+        if (x == coarseX && y == coarseY) continue;
+        if (x == 0 && y == 0) continue;
+        final s = score(x, y);
+        if (s > best) {
+          best = s;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+    // Guard: a shift has to beat the global fit *measurably*, and the rims
+    // have to be genuinely visible. Noise on a well-aligned panel can win
+    // by a fraction of a bubble rim; snapping to it would trade a
+    // sub-bubble error for a real one.
+    final accepted = best >= base + 0.05 && best >= 0.40;
+    return _PanelShift(
+      key,
+      accepted ? bestX : 0.0,
+      accepted ? bestY : 0.0,
+      best,
+      base,
+      accepted: accepted,
+    );
+  }
+
+  // ── Corner mark re-centring ────────────────────────────────────────
+
+  /// Re-centres the four printed corner marks on their own squares and
+  /// re-solves the mapping from those sub-pixel centres, or returns null
+  /// when that is not safe — the reason is written to `dbg['recenter']`.
+  ///
+  /// Glare over one corner and shadow under another change a mark's shape
+  /// in the luma mask — a blown-out edge, a side that merges into the
+  /// shadow — while the dark threshold still finds it. The 4-point fit then
+  /// turns that bias into a systematic skew of the whole grid, which no
+  /// per-panel refinement can undo. A local Otsu inside a tight window
+  /// around the *projected* centre recovers the square's own centroid.
+  ///
+  /// Only corners that were actually detected as printed marks are
+  /// re-centred: a corner anchored on the paper's own edge has no square to
+  /// find, and searching there would happily lock onto the desk around it.
+  static List<double>? _recenterHomography(
+    List<double> hom,
+    Uint8List luma,
+    int w,
+    int h,
+    double scale,
+    List<DetectedCorner> corners,
+    Map<String, dynamic> dbg,
+  ) {
+    void why(String reason) => dbg['recenter'] = 'kept coarse fit: $reason';
+    for (var k = 0; k < 4; k++) {
+      if (!corners[k].fromMark) {
+        why('${_markNames[k]} is anchored on the paper edge');
+        return null;
+      }
+    }
+    final winR = math.max(6.0, OMrGeometry.markSize * scale * 0.9);
+    final expectArea = math.pow(OMrGeometry.markSize * scale, 2).toDouble();
+    final found = <ui.Offset>[];
+    final deltas = <String>[];
+    for (var k = 0; k < 4; k++) {
+      final expected = applyHomography(hom, OMrGeometry.markCenter(k));
+      final c = _recenterMark(luma, w, h, expected, winR, expectArea);
+      if (c == null) {
+        why('no clean square at ${_markNames[k]}');
+        return null;
+      }
+      final d = (c - expected).distance;
+      if (!d.isFinite || d > winR) {
+        why('${_markNames[k]} moved ${d.toStringAsFixed(1)} px');
+        return null;
+      }
+      found.add(c);
+      deltas.add('${_markNames[k]} ${d.toStringAsFixed(1)}');
+    }
+    final pagePts = <ui.Offset>[
+      for (var k = 0; k < 4; k++) OMrGeometry.markCenter(k),
+    ];
+    // Clockwise order for the convexity test: the corner list itself is
+    // TL, TR, BL, BR, which crosses itself.
+    if (!_isConvexQuadrilateral(<ui.Offset>[
+      found[0],
+      found[1],
+      found[3],
+      found[2],
+    ])) {
+      why('re-centred marks are not a convex quad');
+      return null;
+    }
+    final next = homographyFrom4(pagePts, found);
+    if (next == null) {
+      why('re-solve failed');
+      return null;
+    }
+    // The refinement may only trim the fit, never re-scale it: a dozen
+    // percent is already a different sheet.
+    final before = _pageScale(hom), after = _pageScale(next);
+    if (!after.isFinite || after <= 0 || (after / before - 1).abs() > 0.12) {
+      why('scale ${before.toStringAsFixed(3)} → ${after.toStringAsFixed(3)}');
+      return null;
+    }
+    dbg['recenter'] = 'ok 4/4 (${deltas.join(', ')})';
+    return next;
+  }
+
+  /// Centroid of the printed square inside a tight window around
+  /// [expected], judged against a *local* Otsu threshold so glare and
+  /// shadow cannot move it. Null when the window does not contain one
+  /// clean, square, well-contrasted blob.
+  static ui.Offset? _recenterMark(
+    Uint8List luma,
+    int w,
+    int h,
+    ui.Offset expected,
+    double winR,
+    double expectArea,
+  ) {
+    final x0 = (expected.dx - winR).floor();
+    final x1 = (expected.dx + winR).ceil();
+    final y0 = (expected.dy - winR).floor();
+    final y1 = (expected.dy + winR).ceil();
+    if (x0 < 2 || y0 < 2 || x1 >= w - 2 || y1 >= h - 2) return null;
+    final bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    final crop = Uint8List(bw * bh);
+    for (var y = 0; y < bh; y++) {
+      final src = (y0 + y) * w + x0;
+      final dst = y * bw;
+      for (var x = 0; x < bw; x++) {
+        crop[dst + x] = luma[src + x];
+      }
+    }
+    final t = _otsu(crop);
+    var n = 0, darkSum = 0, lightSum = 0, light = 0;
+    var minX = bw, maxX = -1, minY = bh, maxY = -1;
+    for (var y = 0; y < bh; y++) {
+      for (var x = 0; x < bw; x++) {
+        final v = crop[y * bw + x];
+        if (v < t) {
+          n++;
+          darkSum += v;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        } else {
+          light++;
+          lightSum += v;
+        }
+      }
+    }
+    // Both a mark and paper must be present, and the mark must stand out
+    // from the paper it sits on — a window filled with glare (or with
+    // shadow) has no threshold worth trusting.
+    if (n < 12 || light < 12) return null;
+    if (lightSum / light - darkSum / n < 22) return null;
+    // The square must be whole: touching the window edge means the window
+    // clipped it (or found something that continues past it).
+    if (minX <= 0 || minY <= 0 || maxX >= bw - 1 || maxY >= bh - 1) {
+      return null;
+    }
+    final markW = maxX - minX + 1, markH = maxY - minY + 1;
+    final aspect = markW / markH;
+    if (aspect < 0.5 || aspect > 2.0) return null;
+    if (n < expectArea * 0.25 || n > expectArea * 3.0) return null;
+    if (n / (markW * markH) < 0.5) return null; // solid square, not a ring
+    var sx = 0.0, sy = 0.0;
+    var count = 0;
+    for (var y = 0; y < bh; y++) {
+      for (var x = 0; x < bw; x++) {
+        if (crop[y * bw + x] >= t) continue;
+        sx += x;
+        sy += y;
+        count++;
+      }
+    }
+    if (count == 0) return null;
+    return ui.Offset(x0 + sx / count + 0.5, y0 + sy / count + 0.5);
+  }
+
+  /// Page-px → working-px scale of [hom] (the page diagonal in the image).
+  static double _pageScale(List<double> hom) {
+    final tl = applyHomography(hom, const ui.Offset(0, 0));
+    final br = applyHomography(
+      hom,
+      ui.Offset(OMrGeometry.pageW, OMrGeometry.pageH),
+    );
+    final diag = math.sqrt(
+      OMrGeometry.pageW * OMrGeometry.pageW +
+          OMrGeometry.pageH * OMrGeometry.pageH,
+    );
+    final d = math.sqrt(
+      (br.dx - tl.dx) * (br.dx - tl.dx) + (br.dy - tl.dy) * (br.dy - tl.dy),
+    );
+    return d / diag;
+  }
+
   /// Alignment for a page a document scanner returned: the image is
   /// already straight and cropped to the sheet's edges, so the image
   /// corners are the page corners — no registration marks required.
@@ -2664,6 +3140,71 @@ class OMrScanner {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Ink fill of one bubble, measured against that bubble's own white
+  /// paper ring.
+  ///
+  /// [rimR] is the printed circle's radius and [sampleR] the inner disc the
+  /// caller wants. The disc is capped just inside the rim, so a thick
+  /// printed border — or a centre that is a pixel or two off — cannot fill
+  /// it; and the paper just *outside* the rim is measured on every call, so
+  /// a shadowed patch that the adaptive mask marked as ink is not mistaken
+  /// for a student's mark. Both run against the same mask and thresholds as
+  /// before: [fillThreshold] / [weakThreshold] / [classifyRow] are
+  /// untouched, so this only sharpens what they are applied to.
+  static double _bubbleFill(
+    Uint8List ink,
+    int w,
+    int h,
+    double cx,
+    double cy,
+    double rimR,
+    double sampleR,
+  ) {
+    final cap = rimR - math.max(1.5, 0.16 * rimR);
+    final rIn = math.max(2.0, math.min(sampleR, cap));
+    final inner = _inkRatio(ink, w, h, cx, cy, rIn);
+    // A thin annulus outside the rim but inside the printed box border
+    // (the border sits ~rowH/2 from the bubble centre, well clear of it).
+    final p0 = rimR + math.max(0.8, 0.10 * rimR);
+    final p1 = rimR + math.max(1.8, 0.26 * rimR);
+    final paper = _ringInkRatio(ink, w, h, cx, cy, p0, p1);
+    // 0.10 is the mask's own speckle allowance: an edge pixel or two is
+    // not paper darkness, and must not eat into a genuine fill.
+    final fill = inner - math.max(0.0, paper - 0.10);
+    return fill <= 0 ? 0 : (fill >= 1 ? 1 : fill);
+  }
+
+  /// Fraction of dark pixels in the annulus [r0, r1] (0 outside the frame).
+  static double _ringInkRatio(
+    Uint8List ink,
+    int w,
+    int h,
+    double cx,
+    double cy,
+    double r0,
+    double r1,
+  ) {
+    if (!cx.isFinite || !cy.isFinite) return 0;
+    if (cx < -1e4 || cx > 1e4 || cy < -1e4 || cy > 1e4) return 0;
+    final cxI = cx.round(), cyI = cy.round();
+    final ri = r1.ceil();
+    if (cxI - ri < 0 || cyI - ri < 0 || cxI + ri >= w || cyI + ri >= h) {
+      return 0;
+    }
+    var dark = 0, tot = 0;
+    final r0s = r0 * r0, r1s = r1 * r1;
+    for (var dy = -ri; dy <= ri; dy++) {
+      final row = (cyI + dy) * w;
+      for (var dx = -ri; dx <= ri; dx++) {
+        final d2 = dx * dx + dy * dy;
+        if (d2 < r0s || d2 > r1s) continue;
+        tot++;
+        if (ink[row + cxI + dx] == 1) dark++;
+      }
+    }
+    return tot == 0 ? 0 : dark / tot;
   }
 
   /// Fraction of dark pixels inside a disc (0 outside the frame).

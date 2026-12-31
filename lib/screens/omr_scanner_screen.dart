@@ -712,9 +712,25 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       // Marker placement: cropped mode maps page points straight to the
       // display; photo mode runs them through the scan's homography
       // (page → work px) first. The result is scaled per axis either way.
-      Offset _mp(Offset pagePt) {
-        if (cropped) return Offset(pagePt.dx * kx, pagePt.dy * ky);
-        final p = OMrScanner.applyHomography(res.homography, pagePt);
+      //
+      // [panel] carries the per-panel residual the scanner measured for
+      // that printed panel (`col0`…, `roll`, `reg`, `subj`, `set`). The
+      // sampler applied it to place its own discs, so the overlay must
+      // apply the same shift — otherwise the markers sit a few pixels off
+      // the bubbles on a curled sheet while the read itself is exact.
+      // Cropped pages are a pure page-space scale and take no shift.
+      final shifts = res.panelShifts;
+      Offset _mp(Offset pagePt, {String? panel}) {
+        var x = pagePt.dx, y = pagePt.dy;
+        if (!cropped && panel != null) {
+          final s = shifts[panel];
+          if (s != null && s.length >= 2) {
+            x += s[0];
+            y += s[1];
+          }
+        }
+        if (cropped) return Offset(x * kx, y * ky);
+        final p = OMrScanner.applyHomography(res.homography, Offset(x, y));
         return Offset(p.dx * kx, p.dy * ky);
       }
 
@@ -803,13 +819,16 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         // Borderline reads are drawn amber so the tutor checks them first.
         if (res.isFlagged(i)) verdict = _ovReview;
         ringPaint.color = verdict;
+        // The column this question is printed in — its own measured
+        // residual, exactly as the sampler used it.
+        final colKey = OMrScanner.mcqPanelKey(i ~/ geo.perColumn);
         if (a >= 0) {
           // Filled disc at exactly the printed bubble's radius — an
           // oversized ring reads as sitting "off" the bubble, while a
           // concentric, same-size fill makes any misalignment visible
           // (and makes the verdict legible).
           final bp = geo.questionBubble(i + 1, a);
-          final c2 = _mp(bp);
+          final c2 = _mp(bp, panel: colKey);
           final bR = _mr(bp);
           canvas.drawCircle(
             c2,
@@ -819,8 +838,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           canvas.drawCircle(c2, bR, ringPaint);
         } else {
           // blank / unread: draw a dim line across the row
-          final p0 = _mp(geo.questionBubble(i + 1, 0));
-          final p3 = _mp(geo.questionBubble(i + 1, 3));
+          final p0 = _mp(geo.questionBubble(i + 1, 0), panel: colKey);
+          final p3 = _mp(geo.questionBubble(i + 1, 3), panel: colKey);
           final dim = ui.Paint()
             ..style = ui.PaintingStyle.stroke
             ..strokeWidth = 2.0
@@ -833,7 +852,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         // distinct).
         if (status == 1 || (status == 2 && g.key[i] >= 0)) {
           final bk = geo.questionBubble(i + 1, g.key[i]);
-          final pc = _mp(bk);
+          final pc = _mp(bk, panel: colKey);
           final pR = _mr(bk);
           canvas.drawCircle(
             pc,
@@ -860,9 +879,19 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       // there first. Geometry comes from the same OMrGeometry the sheet was
       // printed with, so these are the printed columns.
       final panels = [
-        (panel: 0, cols: 6, read: res.roll),
-        (panel: 1, cols: 10, read: res.registration),
-        (panel: 2, cols: 3, read: res.subjectCode),
+        (panel: 0, cols: 6, read: res.roll, key: OMrScanner.panelRoll),
+        (
+          panel: 1,
+          cols: 10,
+          read: res.registration,
+          key: OMrScanner.panelRegistration,
+        ),
+        (
+          panel: 2,
+          cols: 3,
+          read: res.subjectCode,
+          key: OMrScanner.panelSubject,
+        ),
       ];
       for (final p in panels) {
         for (var c = 0; c < p.cols; c++) {
@@ -870,7 +899,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           final digit = int.tryParse(ch);
           if (digit != null) {
             final bp = geo.digitBubble(p.panel, c, digit);
-            final bc = _mp(bp);
+            final bc = _mp(bp, panel: p.key);
             final bR = _mr(bp);
             haze.color = _ovIdentity.withOpacity(.32);
             canvas.drawCircle(bc, bR, haze);
@@ -885,10 +914,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
             final yTop = top.dy - OMrGeometry.digitRowH / 2;
             final yBot = bottom.dy + OMrGeometry.digitRowH / 2;
             final quad = [
-              _mp(Offset(top.dx - half, yTop)),
-              _mp(Offset(top.dx + half, yTop)),
-              _mp(Offset(top.dx + half, yBot)),
-              _mp(Offset(top.dx - half, yBot)),
+              _mp(Offset(top.dx - half, yTop), panel: p.key),
+              _mp(Offset(top.dx + half, yTop), panel: p.key),
+              _mp(Offset(top.dx + half, yBot), panel: p.key),
+              _mp(Offset(top.dx - half, yBot), panel: p.key),
             ];
             fineRing.color = _ovReview;
             final box = Path()..addPolygon(quad, true);
@@ -900,7 +929,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       // Set code (ক/খ/গ/ঘ) — teal, so it never reads as a graded verdict.
       if (res.setCode >= 0 && res.setCode <= 3) {
         final sp = geo.setBubble(res.setCode);
-        final sc = _mp(sp);
+        final sc = _mp(sp, panel: OMrScanner.panelSet);
         final sR = _mr(sp);
         haze.color = _ovSet.withOpacity(.32);
         canvas.drawCircle(sc, sR, haze);
