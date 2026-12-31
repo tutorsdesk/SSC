@@ -342,8 +342,7 @@ class _PanelShift {
 
   /// `+1.0,-2.0 (0.72>0.61)` — page px, then the rim score against the
   /// global fit's own score.
-  String get log =>
-      '${dx.toStringAsFixed(1)},${dy.toStringAsFixed(1)} '
+  String get log => '${dx.toStringAsFixed(1)},${dy.toStringAsFixed(1)} '
       '(${score.toStringAsFixed(2)}>${base.toStringAsFixed(2)}'
       '${accepted ? '' : ' kept 0,0'})';
 }
@@ -1240,9 +1239,8 @@ class OMrScanner {
     // front-on view of just the sheet so the result looks like the
     // scanner's camera crop. Runs in-isolate; a failed warp simply keeps
     // the original-photo overlay.
-    final rectifiedCrop = !rectified
-        ? rectifiedJpeg(srcBytes, srcW, srcH, w, h, hom)
-        : null;
+    final rectifiedCrop =
+        !rectified ? rectifiedJpeg(srcBytes, srcW, srcH, w, h, hom) : null;
 
     return OmScanResult._(
       total: total,
