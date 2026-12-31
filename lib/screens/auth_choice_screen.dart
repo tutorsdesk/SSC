@@ -46,6 +46,16 @@ class AuthChoiceScreen extends StatelessWidget {
                               color: AppTheme.muted,
                             ),
                           ),
+                          SizedBox(height: 14),
+                          Text(
+                            'Papers, OMR marking and class insights — ready the moment you sign in.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.45,
+                              color: AppTheme.muted,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -107,13 +117,14 @@ class AuthChoiceScreen extends StatelessWidget {
                           width: MediaQuery.sizeOf(context).width >= 700
                               ? 560
                               : double.infinity,
+                          height: 54,
                           child: FilledButton(
                             onPressed: () => Navigator.push(
                               context,
                               MaterialPageRoute(
                                   builder: (_) => const SignUpScreen()),
                             ),
-                            child: const Text('Sign up'),
+                            child: const Text('Create free account'),
                           ),
                         ),
                       ),
@@ -123,6 +134,7 @@ class AuthChoiceScreen extends StatelessWidget {
                           width: MediaQuery.sizeOf(context).width >= 700
                               ? 560
                               : double.infinity,
+                          height: 54,
                           child: OutlinedButton(
                             onPressed: () => Navigator.push(
                               context,
@@ -133,15 +145,19 @@ class AuthChoiceScreen extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      const Center(
+                      const SizedBox(height: 14),
+                      Center(
                         child: SizedBox(
-                          width: 560,
-                          child: Text(
-                            'Create an account to sync papers and use server AI. Already have an account? Sign in above.',
+                          width: MediaQuery.sizeOf(context).width >= 700
+                              ? 560
+                              : double.infinity,
+                          child: const Text(
+                            'Free to start — no card needed. Create an account to sync papers and use server AI. Already have an account? Sign in above.',
+                            textAlign: TextAlign.center,
                             style: TextStyle(
                               color: AppTheme.muted,
                               fontSize: 12,
+                              height: 1.45,
                             ),
                           ),
                         ),

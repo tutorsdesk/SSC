@@ -205,6 +205,7 @@ class ReferenceActionCard extends StatelessWidget {
   final String? asset;
   final Widget? customIcon;
   final String label;
+  final String? subtitle;
   final VoidCallback onTap;
   final bool large;
   final bool multiline;
@@ -216,6 +217,7 @@ class ReferenceActionCard extends StatelessWidget {
     this.asset,
     this.customIcon,
     required this.label,
+    this.subtitle,
     required this.onTap,
     this.large = false,
     this.multiline = false,
@@ -248,15 +250,34 @@ class ReferenceActionCard extends StatelessWidget {
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: Text(
-                          label,
-                          textAlign: TextAlign.left,
-                          style: const TextStyle(
-                            color: ReferencePalette.ink,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: .45,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              label,
+                              textAlign: TextAlign.left,
+                              style: const TextStyle(
+                                color: ReferencePalette.ink,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: .45,
+                              ),
+                            ),
+                            if (subtitle != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: ReferencePalette.mutedInk,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                       _icon(),
@@ -271,16 +292,36 @@ class ReferenceActionCard extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: multiline
-                        ? Text(
-                            label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: ReferencePalette.ink,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w400,
-                              letterSpacing: .05,
-                            ),
+                        ? Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                label,
+                                maxLines: subtitle == null ? 2 : 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: ReferencePalette.ink,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w400,
+                                  letterSpacing: .05,
+                                ),
+                              ),
+                              if (subtitle != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitle!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: ReferencePalette.mutedInk,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                                ),
+                              ],
+                            ],
                           )
                         : FittedBox(
                             fit: BoxFit.scaleDown,
@@ -381,6 +422,173 @@ class ReferenceBottomBar extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        ),
+      );
+}
+
+/// Small uppercase label that introduces a dashboard group. Keeps the home
+/// screen scannable without introducing a new colour.
+class ReferenceSectionHeader extends StatelessWidget {
+  final String title;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const ReferenceSectionHeader({
+    super.key,
+    required this.title,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: ReferencePalette.mutedInk,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.2,
+                ),
+              ),
+            ),
+            if (actionLabel != null && onAction != null)
+              InkWell(
+                onTap: onAction,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    actionLabel!,
+                    style: const TextStyle(
+                      color: ReferencePalette.ink,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+}
+
+/// Calm placeholder for a list or section that has nothing to show yet.
+class ReferenceEmptyState extends StatelessWidget {
+  final Object icon;
+  final String title;
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const ReferenceEmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF2F2F2),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: ReferenceIcon(
+                icon,
+                size: 26,
+                color: ReferencePalette.mutedInk,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: ReferencePalette.ink,
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: ReferencePalette.mutedInk,
+                fontSize: 12.5,
+                height: 1.45,
+              ),
+            ),
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: onAction,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ReferencePalette.ink,
+                  side: const BorderSide(color: ReferencePalette.ink),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 12,
+                  ),
+                ),
+                child: Text(actionLabel!),
+              ),
+            ],
+          ],
+        ),
+      );
+}
+
+/// Compact plan/status pill. [emphasized] fills it black for the current plan.
+class ReferenceStatusChip extends StatelessWidget {
+  final String label;
+  final bool emphasized;
+
+  const ReferenceStatusChip({
+    super.key,
+    required this.label,
+    this.emphasized = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: emphasized
+              ? ReferencePalette.ink
+              : const Color(0xFFF2F2F2),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: emphasized ? Colors.white : ReferencePalette.mutedInk,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            letterSpacing: .3,
           ),
         ),
       );

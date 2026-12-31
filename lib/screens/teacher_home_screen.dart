@@ -563,11 +563,15 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
       ReferenceActionCard(
         icon: PhosphorIcons.filePlus,
         label: 'CREATE PAPER',
+        subtitle: 'Guided builder',
+        multiline: true,
         onTap: () => create(),
       ),
       ReferenceActionCard(
         icon: PhosphorIcons.magicWand,
         label: 'AI Assistant',
+        subtitle: 'Generate and explain',
+        multiline: true,
         locked: !SubscriptionState.instance.canUse(PremiumFeature.aiAssistant),
         onTap: () => _openPremium(
           const AiToolsScreen(),
@@ -577,16 +581,22 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
       ReferenceActionCard(
         icon: PhosphorIcons.bookmarkSimple,
         label: 'My Papers',
+        subtitle: 'Saved and exported papers',
+        multiline: true,
         onTap: () => _openScreen(const PapersLibraryScreen()),
       ),
       ReferenceActionCard(
         icon: PhosphorIcons.clock,
         label: 'Recents',
+        subtitle: 'Continue where you left off',
+        multiline: true,
         onTap: _showRecents,
       ),
       ReferenceActionCard(
         icon: PhosphorIcons.chartBar,
         label: 'Statistics',
+        subtitle: 'Class performance',
+        multiline: true,
         locked: !SubscriptionState.instance.canUse(PremiumFeature.omrScanner),
         onTap: () => _openPremium(
           const OMrAnalyticsScreen(),
@@ -596,6 +606,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
       ReferenceActionCard(
         icon: PhosphorIcons.scan,
         label: 'OMR Scanner',
+        subtitle: 'Scan answer sheets',
+        multiline: true,
         locked: !SubscriptionState.instance.canUse(PremiumFeature.omrScanner),
         onTap: () => _openPremium(
           const OMrScannerScreen(),
@@ -658,6 +670,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                           child: ReferenceActionCard(
                             icon: PhosphorIcons.wallet,
                             label: 'BUY PLANS',
+                            subtitle: 'Unlock AI, OMR and more',
+                            multiline: true,
                             onTap: () =>
                                 _openScreen(const SubscriptionScreen()),
                           ),
@@ -758,14 +772,16 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                     if (saved.isNotEmpty) const SizedBox(height: 10),
                   ],
                   if (saved.isEmpty && (draft == null || draft.isEmpty))
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 28),
-                      child: Center(
-                        child: Text(
-                          'No saved or unsaved papers yet',
-                          style: TextStyle(color: ReferencePalette.mutedInk),
-                        ),
-                      ),
+                    ReferenceEmptyState(
+                      icon: PhosphorIcons.clock,
+                      title: 'Nothing here yet',
+                      message:
+                          'Papers you create or save will appear here so you can pick up right where you left off.',
+                      actionLabel: 'Create your first paper',
+                      onAction: () {
+                        Navigator.pop(sheetContext);
+                        create();
+                      },
                     )
                   else
                     ...saved.map(
@@ -849,18 +865,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
             ),
             const SizedBox(height: 10),
             if (promotions.notifications.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Column(
-                  children: [
-                    ReferenceIcon(PhosphorIcons.bellRinging, size: 34),
-                    SizedBox(height: 10),
-                    Text(
-                      'No new notifications',
-                      style: TextStyle(color: ReferencePalette.mutedInk),
-                    ),
-                  ],
-                ),
+              const ReferenceEmptyState(
+                icon: PhosphorIcons.bellRinging,
+                title: 'All caught up',
+                message: 'New offers and updates will appear here.',
               )
             else
               for (final item in promotions.notifications.take(5))
@@ -920,13 +928,100 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
         ],
       );
 
+  /// Time-aware welcome block shown at the top of the mobile dashboard.
+  /// Uses the existing monochrome palette; no new colour is introduced.
+  Widget _greetingBlock() {
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? 'Good morning'
+        : hour < 17
+            ? 'Good afternoon'
+            : 'Good evening';
+    final plan = SubscriptionState.instance.entitlement.plan;
+    final draft = draftTitle?.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                greeting,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: ReferencePalette.ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: .1,
+                ),
+              ),
+            ),
+            ReferenceStatusChip(
+              label: '${plan.displayName} plan',
+              emphasized: plan != SubscriptionPlan.free,
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'What would you like to prepare today?',
+          style: TextStyle(
+            color: ReferencePalette.mutedInk,
+            fontSize: 13.5,
+          ),
+        ),
+        if (draft != null && draft.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          ReferenceCard(
+            onTap: () => create(),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                const ReferenceIcon(PhosphorIcons.pencilSimple, size: 24),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Continue your draft',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        draft,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: ReferencePalette.mutedInk,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const ReferenceIcon(PhosphorIcons.caretRight, size: 18),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _referenceDashboard() => SizedBox(
         width: double.infinity,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 360),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _greetingBlock(),
+                const SizedBox(height: 16),
                 SizedBox(
                   height: 180,
                   child: Row(
@@ -937,6 +1032,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                           large: true,
                           icon: PhosphorIcons.filePlus,
                           label: 'CREATE PAPER',
+                          subtitle: 'Ready in a few taps',
                           onTap: () => create(),
                         ),
                       ),
@@ -962,6 +1058,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                               child: ReferenceActionCard(
                                 icon: PhosphorIcons.bookmarkSimple,
                                 label: 'My Papers',
+                                subtitle: recent.isEmpty
+                                    ? 'Nothing saved yet'
+                                    : '${recent.length} saved',
                                 onTap: () =>
                                     _openScreen(const PapersLibraryScreen()),
                               ),
@@ -981,6 +1080,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                         child: ReferenceActionCard(
                           icon: PhosphorIcons.clock,
                           label: 'Recents',
+                          subtitle: 'Continue where you left off',
                           onTap: _showRecents,
                         ),
                       ),
@@ -989,6 +1089,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                         child: ReferenceActionCard(
                           icon: PhosphorIcons.chartBar,
                           label: 'Statistics',
+                          subtitle: 'Class performance',
                           locked: !SubscriptionState.instance.canUse(
                             PremiumFeature.omrScanner,
                           ),
@@ -1007,6 +1108,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                   child: ReferenceActionCard(
                     icon: PhosphorIcons.scan,
                     label: 'OMR Scanner',
+                    subtitle: 'Scan answer sheets',
                     multiline: true,
                     locked: !SubscriptionState.instance.canUse(
                       PremiumFeature.omrScanner,
@@ -1023,6 +1125,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                   child: ReferenceActionCard(
                     icon: PhosphorIcons.notePencil,
                     label: 'Editor',
+                    subtitle: 'Question editor',
                     multiline: true,
                     locked: !SubscriptionState.instance.canUse(
                       PremiumFeature.paperEditor,

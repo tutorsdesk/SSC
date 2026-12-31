@@ -154,6 +154,7 @@ class AppIcon extends StatelessWidget {
       PhosphorIcons.image ||
       PhosphorIcons.listNumbers =>
         null,
+      PhosphorIcons.magnifyingGlass ||
       PhosphorIcons.magnifyingGlassMinus ||
       PhosphorIcons.magnifyingGlassPlus ||
       PhosphorIcons.minus ||

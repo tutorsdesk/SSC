@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../models/subject_info.dart';
+import '../navigation/app_routes.dart';
 import '../services/paper_library.dart';
 import '../services/subscription_guard.dart';
 import '../models/subscription_entitlement.dart';
@@ -400,6 +401,19 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
                   color: AppTheme.muted,
                   height: 1.5,
                 ),
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () => Navigator.pushNamed(
+                  context,
+                  AppRoutes.createPaper,
+                ),
+                icon: const AppIcon(
+                  PhosphorIcons.filePlus,
+                  size: 18,
+                  color: AppColors.onColor,
+                ),
+                label: const Text('Create a paper'),
               ),
             ],
           ),

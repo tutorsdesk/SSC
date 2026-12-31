@@ -65,6 +65,16 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
     'Review questions',
     'Paper preview',
   ];
+
+  /// One friendly sentence per step so a first-time teacher always knows
+  /// what to do next. Shown under the progress bar.
+  static const stepHints = [
+    'Pick the subject you are teaching today.',
+    'Choose a format — Model Test is ready to go.',
+    'Name your paper and set how many questions you need.',
+    'Swap any question you do not like, then preview.',
+    'Export, save or print — your paper is ready for class.',
+  ];
   @override
   void initState() {
     super.initState();
@@ -646,6 +656,28 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                   children: [
                     WorkflowProgress(steps: steps, current: step),
                     Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+                      child: Row(
+                        children: [
+                          const AppIcon(
+                            PhosphorIcons.info,
+                            size: 15,
+                            color: AppTheme.muted,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              stepHints[step],
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Row(
                         children: [
@@ -710,13 +742,23 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                   ? Row(
                       children: [
                         if (step > 0)
-                          TextButton(
+                          OutlinedButton(
                             onPressed:
                                 c.busy ? null : () => setState(() => step--),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 52),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 20),
+                            ),
                             child: const Text('Back'),
                           ),
                         const Spacer(),
                         FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 52),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 22),
+                          ),
                           onPressed: c.busy || !c.initialized ? null : next,
                           icon: c.busy
                               ? const SizedBox(
@@ -830,7 +872,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Choose a subject. Questions come from the saved SSC bank. Your plan controls how many subjects you can keep selected.',
+            'Tap a subject to start — questions come from the saved SSC bank, so you can generate a paper in under a minute. Your plan controls how many subjects you can keep selected.',
           ),
           const SizedBox(height: 20),
           for (final s in allSubjects) _subjectTile(s),
@@ -967,6 +1009,54 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
               ),
             )
           else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionChip(
+                  label: const Text('MCQ practice · 25'),
+                  onPressed: () => c.update(
+                    c.draft.copyWith(mcqCount: 25, saqCount: 0, cqCount: 0),
+                  ),
+                ),
+                if (c.draft.format != PaperFormat.mcq) ...[
+                  ActionChip(
+                    label: const Text('Balanced · 30 / 15 / 8'),
+                    onPressed: () => c.update(
+                      c.draft.copyWith(mcqCount: 30, saqCount: 15, cqCount: 8),
+                    ),
+                  ),
+                  ActionChip(
+                    label: const Text('Board style · 25 / 7 / 7'),
+                    onPressed: () => c.update(
+                      c.draft.copyWith(mcqCount: 25, saqCount: 7, cqCount: 7),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    const AppIcon(PhosphorIcons.checkCircle, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        c.draft.format == PaperFormat.mcq
+                            ? '${c.draft.mcqCount} questions · ${c.draft.mcqCount} marks total'
+                            : '${c.draft.mcqCount + c.draft.saqCount + c.draft.cqCount} questions · '
+                                '${c.draft.mcqCount + c.draft.saqCount * 2 + c.draft.cqCount * 10} marks total',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
             count(
               'MCQ',
               c.draft.mcqCount,
