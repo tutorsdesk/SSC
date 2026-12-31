@@ -1108,9 +1108,15 @@ void main() {
       // mapping predicts for it. Every panel must sit within a fraction of
       // the printed radius (16.7 page px) of the true centre — with the
       // measured shift applied, never further off than without it.
+      //
+      // The scan reports its homography in *work-grid* pixels (the photo
+      // resampled to the sheet's 2339 px height), while [hTrue] maps the
+      // page into the 1600×2200 photo, so the truth has to be brought onto
+      // the same grid before the two can be compared.
       final geo = OMrGeometry(t);
+      final toWork = res.workHeight / 2200.0;
       Offset trueAt(Offset p) =>
-          OMrScanner.applyHomography(hTrue, p + _curlAt(p));
+          OMrScanner.applyHomography(hTrue, p + _curlAt(p)) * toWork;
       final panels = <String, List<Offset>>{
         for (var col = 0; col < geo.questionColumns; col++)
           OMrScanner.mcqPanelKey(col): [
