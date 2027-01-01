@@ -158,24 +158,23 @@ void main() {
           tester.widgetList<TdPillButton>(find.byType(TdPillButton)).first;
       expect(save().onTap, isNull);
 
+      // Tapping the unreadable box opens the digit pad inline; `6` is the one
+      // digit that appears nowhere else on the card, so the tap is unambiguous.
+      expect(find.text('6'), findsNothing);
       await tester.tap(find.text('?'));
       await tester.pumpAndSettle();
-      // The keypad offers every digit plus an explicit unreadable choice.
-      final pad = find.byType(BottomSheet);
-      expect(
-        find.descendant(of: pad, matching: find.text('Unreadable')),
-        findsOneWidget,
-      );
-      await tester.tap(find.descendant(of: pad, matching: find.text('4')));
+      expect(find.text('Unreadable'), findsOneWidget);
+      await tester.tap(find.text('6'));
       await tester.pumpAndSettle();
       expect(find.text('?'), findsNothing);
+      expect(find.text('Unreadable'), findsNothing);
       expect(save().onTap, isNotNull);
 
       await tester.tap(find.text('Save').first);
       await tester.pumpAndSettle();
       // The fixed roll reaches the result, and the card settles back to the
       // quiet "Roll" state with nothing left to save.
-      expect(current.roll, '290745');
+      expect(current.roll, '290765');
       expect(find.text('Roll'), findsOneWidget);
       expect(find.text('Roll unclear'), findsNothing);
       expect(save().onTap, isNull);

@@ -240,6 +240,10 @@ class _IdentityCard extends StatefulWidget {
 class _IdentityCardState extends State<_IdentityCard> {
   late String _draft = widget.value;
 
+  /// Index of the box being edited; the digit pad sits inline under the boxes
+  /// so a correction never leaves the card (and never opens a sheet over it).
+  int? _active;
+
   @override
   void didUpdateWidget(covariant _IdentityCard old) {
     super.didUpdateWidget(old);
@@ -251,67 +255,21 @@ class _IdentityCardState extends State<_IdentityCard> {
   List<String> get _digits =>
       _draft.isEmpty ? const ['?'] : _draft.split('');
 
-  Future<void> _editDigit(int at) async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: AppColors.surface,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Digit ${at + 1} of ${widget.label.toLowerCase()}',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.text,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final digit in const [
-                    '0',
-                    '1',
-                    '2',
-                    '3',
-                    '4',
-                    '5',
-                    '6',
-                    '7',
-                    '8',
-                    '9',
-                    '?',
-                  ])
-                    TdChip(
-                      label: digit == '?' ? 'Unreadable' : digit,
-                      selected: _digits.length > at && _digits[at] == digit,
-                      onTap: () => Navigator.of(sheetContext).pop(digit),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || picked == null) return;
+  void _setDigit(int at, String digit) {
     final digits = List<String>.of(_digits);
     final next = digits.length > at
-        ? (digits..[at] = picked).join()
-        : '${digits.join()}$picked';
-    setState(() => _draft = next);
+        ? (digits..[at] = digit).join()
+        : '${digits.join()}$digit';
+    setState(() {
+      _draft = next;
+      _active = null;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final unclear = _unclear;
+    final digits = _digits;
     return TdCard(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
       color: unclear ? AppColors.amberFill : null,
@@ -355,13 +313,43 @@ class _IdentityCardState extends State<_IdentityCard> {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (var i = 0; i < _digits.length; i++)
+              for (var i = 0; i < digits.length; i++)
                 _DigitBox(
-                  digit: _digits[i],
-                  onTap: () => _editDigit(i),
+                  digit: digits[i],
+                  active: _active == i,
+                  onTap: () =>
+                      setState(() => _active = _active == i ? null : i),
                 ),
             ],
           ),
+          if (_active != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final digit in const [
+                  '0',
+                  '1',
+                  '2',
+                  '3',
+                  '4',
+                  '5',
+                  '6',
+                  '7',
+                  '8',
+                  '9',
+                  '?',
+                ])
+                  TdChip(
+                    label: digit == '?' ? 'Unreadable' : digit,
+                    selected:
+                        _active! < digits.length && digits[_active!] == digit,
+                    onTap: () => _setDigit(_active!, digit),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -370,9 +358,14 @@ class _IdentityCardState extends State<_IdentityCard> {
 
 class _DigitBox extends StatelessWidget {
   final String digit;
+  final bool active;
   final VoidCallback onTap;
 
-  const _DigitBox({required this.digit, required this.onTap});
+  const _DigitBox({
+    required this.digit,
+    required this.onTap,
+    this.active = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -390,7 +383,12 @@ class _DigitBox extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadii.pill),
             border: Border.all(
-              color: unread ? AppColors.amberCtaDeep : AppColors.hairline,
+              color: active
+                  ? AppColors.emerald
+                  : unread
+                      ? AppColors.amberCtaDeep
+                      : AppColors.hairline,
+              width: active ? 1.6 : 1,
             ),
           ),
           child: Text(
