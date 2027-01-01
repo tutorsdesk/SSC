@@ -978,8 +978,7 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        if (unmatched > 0)
-                          _badge('$unmatched not in roster'),
+                        if (unmatched > 0) _badge('$unmatched not in roster'),
                       ],
                     ),
                   ),

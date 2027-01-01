@@ -257,10 +257,7 @@ OmRosterParse parseOmRoster(String text) {
   for (final rawLine in clean.split('\n')) {
     // A spreadsheet export quotes its columns and may carry a BOM; neither is
     // ever part of a roll or a name here.
-    final line = rawLine
-        .replaceAll('\uFEFF', '')
-        .replaceAll('"', '')
-        .trim();
+    final line = rawLine.replaceAll('\uFEFF', '').replaceAll('"', '').trim();
     if (line.isEmpty) continue;
 
     final hasDigit = RegExp(r'[0-9০-৯]').hasMatch(line);
@@ -336,11 +333,8 @@ OmRosterParse parseOmRoster(String text) {
 }
 
 /// Non-empty, trimmed pieces of [line] split on [sep].
-List<String> _fields(String line, Pattern sep) => line
-    .split(sep)
-    .map((s) => s.trim())
-    .where((s) => s.isNotEmpty)
-    .toList();
+List<String> _fields(String line, Pattern sep) =>
+    line.split(sep).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
 
 /// The (roll, name) of a row already split into fields.
 (String, String) _pick(List<String> fields) {

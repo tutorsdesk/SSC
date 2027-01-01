@@ -44,8 +44,7 @@ class _OmExamHistoryScreenState extends State<OmExamHistoryScreen> {
     );
     if (!mounted) return;
     setState(() {
-      _exams = exams
-        ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+      _exams = exams..sort((a, b) => b.startedAt.compareTo(a.startedAt));
     });
   }
 

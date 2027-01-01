@@ -259,27 +259,35 @@ Roll, Name
     });
 
     test('a newer roster moves to the front of the list', () async {
-      await OmrStore.saveRoster('A', const OmRoster(
-        batchName: 'A',
-        entries: [OmRosterEntry(roll: '1', name: 'One')],
-      ).toJson());
-      await OmrStore.saveRoster('B', const OmRoster(
-        batchName: 'B',
-        entries: [OmRosterEntry(roll: '2', name: 'Two')],
-      ).toJson());
+      await OmrStore.saveRoster(
+          'A',
+          const OmRoster(
+            batchName: 'A',
+            entries: [OmRosterEntry(roll: '1', name: 'One')],
+          ).toJson());
+      await OmrStore.saveRoster(
+          'B',
+          const OmRoster(
+            batchName: 'B',
+            entries: [OmRosterEntry(roll: '2', name: 'Two')],
+          ).toJson());
       expect(await OmrStore.loadRosterNames(), ['B', 'A']);
-      await OmrStore.saveRoster('A', const OmRoster(
-        batchName: 'A',
-        entries: [OmRosterEntry(roll: '1', name: 'One')],
-      ).toJson());
+      await OmrStore.saveRoster(
+          'A',
+          const OmRoster(
+            batchName: 'A',
+            entries: [OmRosterEntry(roll: '1', name: 'One')],
+          ).toJson());
       expect(await OmrStore.loadRosterNames(), ['A', 'B']);
     });
 
     test('deleting a roster removes it and its name', () async {
-      await OmrStore.saveRoster('A', const OmRoster(
-        batchName: 'A',
-        entries: [OmRosterEntry(roll: '1', name: 'One')],
-      ).toJson());
+      await OmrStore.saveRoster(
+          'A',
+          const OmRoster(
+            batchName: 'A',
+            entries: [OmRosterEntry(roll: '1', name: 'One')],
+          ).toJson());
       await OmrStore.deleteRoster('A');
       expect(await OmrStore.loadRosterNames(), isEmpty);
       expect(await OmrStore.loadRoster('A'), isNull);

@@ -1708,7 +1708,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           : _roster!.labelFor(record.roll),
     );
     if (fixed == null || !mounted) return null;
-    final graded = OMrScanner.grade(fixed, record.key.isEmpty ? _key : record.key);
+    final graded =
+        OMrScanner.grade(fixed, record.key.isEmpty ? _key : record.key);
     final overlay = await _buildOverlay(
       fixed,
       graded,

@@ -71,9 +71,8 @@ class _OmRosterEditorState extends State<OmRosterEditor> {
 
   Future<void> _load() async {
     final batch = widget.initialBatch.trim();
-    final name = batch.isNotEmpty
-        ? batch
-        : (await OmrStore.loadLastRosterName()) ?? '';
+    final name =
+        batch.isNotEmpty ? batch : (await OmrStore.loadLastRosterName()) ?? '';
     final json = name.isEmpty ? null : await OmrStore.loadRoster(name);
     if (!mounted) return;
     setState(() {
