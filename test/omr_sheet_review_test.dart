@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tutors_desk/services/omr/omr_scanner.dart';
 import 'package:tutors_desk/services/omr/omr_store.dart';
 import 'package:tutors_desk/theme/app_theme.dart';
+import 'package:tutors_desk/widgets/td_ui.dart';
 import 'package:tutors_desk/widgets/omr_answer_review.dart';
 
 /// A sheet whose roll came back with one unreadable digit, the way the
@@ -124,15 +125,16 @@ void main() {
     });
 
     testWidgets('an unclear roll gets the amber digit fixer', (tester) async {
-      final seeded = OmScanResult.fromRecord(record());
-      OmScanResult? corrected;
+      var current = OmScanResult.fromRecord(record());
       await tester.pumpWidget(
         host(
           Scaffold(
-            body: SingleChildScrollView(
-              child: OmrAnswerReview(
-                result: seeded,
-                onChanged: (r) => corrected = r,
+            body: StatefulBuilder(
+              builder: (context, setState) => SingleChildScrollView(
+                child: OmrAnswerReview(
+                  result: current,
+                  onChanged: (r) => setState(() => current = r),
+                ),
               ),
             ),
           ),
@@ -142,30 +144,41 @@ void main() {
       // Only the roll is unclear; registration read cleanly.
       expect(find.text('Roll unclear'), findsOneWidget);
       expect(find.text('Registration unclear'), findsNothing);
-      // Six digit boxes, the fifth carrying the scanner's `?`.
-      expect(find.text('2'), findsOneWidget);
+      // Six digit boxes, the fifth carrying the scanner's `?`. (Digits 2, 3
+      // and 4 also appear in the clean registration, so only the read-only
+      // roll digits and the marker itself are counted here.)
       expect(find.text('?'), findsOneWidget);
+      expect(find.text('9'), findsOneWidget);
       expect(find.text('0'), findsOneWidget);
       expect(find.text('7'), findsOneWidget);
       expect(find.text('5'), findsOneWidget);
 
       // Save is inert until a digit is actually replaced.
-      await tester.tap(find.text('Save').first);
-      await tester.pumpAndSettle();
-      expect(corrected, isNull);
+      TdPillButton save() =>
+          tester.widgetList<TdPillButton>(find.byType(TdPillButton)).first;
+      expect(save().onTap, isNull);
 
       await tester.tap(find.text('?'));
       await tester.pumpAndSettle();
       // The keypad offers every digit plus an explicit unreadable choice.
-      expect(find.text('Unreadable'), findsOneWidget);
-      await tester.tap(find.text('4'));
+      final pad = find.byType(BottomSheet);
+      expect(
+        find.descendant(of: pad, matching: find.text('Unreadable')),
+        findsOneWidget,
+      );
+      await tester.tap(find.descendant(of: pad, matching: find.text('4')));
       await tester.pumpAndSettle();
       expect(find.text('?'), findsNothing);
+      expect(save().onTap, isNotNull);
 
       await tester.tap(find.text('Save').first);
       await tester.pumpAndSettle();
-      expect(corrected?.roll, '290745');
+      // The fixed roll reaches the result, and the card settles back to the
+      // quiet "Roll" state with nothing left to save.
+      expect(current.roll, '290745');
       expect(find.text('Roll'), findsOneWidget);
+      expect(find.text('Roll unclear'), findsNothing);
+      expect(save().onTap, isNull);
     });
   });
 }
