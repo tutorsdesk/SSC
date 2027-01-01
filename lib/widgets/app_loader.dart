@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/design_tokens.dart';
 import 'app_logo.dart';
 import 'motion_policy.dart';
 
@@ -26,7 +27,7 @@ class _AppLoaderState extends MotionLoopState<AppLoader> {
   Widget build(BuildContext context) {
     final still = MotionPolicy.reduce(context);
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.canvas,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -44,15 +45,15 @@ class _AppLoaderState extends MotionLoopState<AppLoader> {
                       shape: BoxShape.circle,
                       gradient: RadialGradient(
                         colors: [
-                          Colors.white,
-                          const Color(0xFFF1F1F1),
-                          Colors.white.withOpacity(0),
+                          AppColors.mint,
+                          AppColors.canvas,
+                          AppColors.canvas.withOpacity(0),
                         ],
                         stops: const [0.0, 0.7, 1.0],
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.06),
+                          color: AppColors.shadow,
                           blurRadius: 24,
                           offset: const Offset(0, 8),
                         ),
@@ -77,7 +78,7 @@ class _AppLoaderState extends MotionLoopState<AppLoader> {
             const Text(
               'Tutor’s Desk',
               style: TextStyle(
-                color: Colors.black,
+                color: AppColors.text,
                 fontSize: 22,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 0.2,
@@ -86,7 +87,7 @@ class _AppLoaderState extends MotionLoopState<AppLoader> {
             const SizedBox(height: 8),
             Text(
               widget.message ?? 'Getting your workspace ready…',
-              style: const TextStyle(color: Colors.grey, fontSize: 13.5),
+              style: const TextStyle(color: AppColors.muted, fontSize: 13.5),
             ),
           ],
         ),
@@ -106,7 +107,7 @@ class _OrbitPainter extends CustomPainter {
     final ring = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2
-      ..color = Colors.black.withOpacity(0.06);
+      ..color = AppColors.hairline;
     canvas.drawCircle(rect.center, size.width / 2 - 1, ring);
 
     final arc = Paint()
@@ -115,9 +116,9 @@ class _OrbitPainter extends CustomPainter {
       ..strokeWidth = 3
       ..shader = SweepGradient(
         colors: [
-          Colors.black.withOpacity(0),
-          Colors.black.withOpacity(0.15 * strength),
-          Colors.black.withOpacity(0.85),
+          AppColors.emerald.withOpacity(0),
+          AppColors.emerald.withOpacity(0.20 * strength),
+          AppColors.emerald,
         ],
         stops: const [0.0, 0.6, 1.0],
       ).createShader(rect);

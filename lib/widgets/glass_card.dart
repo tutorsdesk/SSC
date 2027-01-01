@@ -1,16 +1,18 @@
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
-import '../services/app_settings.dart';
 import '../theme/app_theme.dart';
+import '../theme/design_tokens.dart';
 import 'animations.dart';
 import 'motion_policy.dart';
 import 'app_icon.dart';
 
-/// Quiet white reference surface used for every panel in the tutor portal.
-/// The rounded border keeps long-form content readable over the shared
-/// solid white page without introducing a second visual language.
+/// The shared card surface for the calm classroom theme.
+///
+/// The name is historical: this used to be a frosted-glass sheet. It is now a
+/// plain white card — one hairline rim, a 16px radius and a shadow you have to
+/// look for. Keeping the class name means every screen that already uses it
+/// inherits the calm surface without a rewrite.
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -25,7 +27,7 @@ class GlassCard extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(18),
     this.margin,
-    this.radius = 16,
+    this.radius = AppRadii.card,
     this.tint,
     this.highlighted = false,
     this.onTap,
@@ -33,108 +35,42 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final border =
-        highlighted ? AppTheme.textDark.withOpacity(.45) : AppTheme.border;
-    // No BackdropFilter here on purpose. The card fill is 88-94% opaque, so
-    // the blur behind it was barely visible, but it is one of the most
-    // expensive things Flutter can draw — and during a page transition two
-    // screens' worth of them render at once, which is what made navigation
-    // feel laggy.
-    final body = ValueListenableBuilder<bool>(
-      valueListenable: AppSettings.glassEffect,
-      builder: (context, glass, _) => ValueListenableBuilder<double>(
-        valueListenable: AppSettings.glassIntensity,
-        builder: (context, intensity, __) {
-          final reduce = MotionPolicy.reduce(context);
-          final surface = glass
-              ? _glassSurface(context, border, intensity)
-              : _plainSurface(context, border);
-          final content = AnimatedContainer(
-            duration:
-                reduce ? Duration.zero : MotionPolicy.duration(context, 240),
-            curve: Curves.easeOut,
-            padding: padding,
-            decoration: surface,
-            child: child,
-          );
-          // Blur only when glass is on: it is costly, so the plain card stays
-          // cheap, and strength follows the intensity slider.
-          final framed = glass && intensity > 0
-              ? BackdropFilter(
-                  filter: ImageFilter.blur(
-                    sigmaX: 2 + 12 * intensity,
-                    sigmaY: 2 + 12 * intensity,
-                  ),
-                  child: content,
-                )
-              : content;
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(radius),
-            child: RepaintBoundary(child: framed),
-          );
-        },
+    final rim = highlighted ? AppColors.emerald : AppColors.hairline;
+    final surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        color: tint ?? AppColors.surface,
+        border: Border.all(color: rim, width: highlighted ? 1.2 : 1),
+        boxShadow: AppShadows.card,
+      ),
+      child: AnimatedContainer(
+        duration: MotionPolicy.duration(context, 200),
+        curve: Curves.easeOut,
+        padding: padding,
+        child: child,
       ),
     );
 
-    final wrapped = Padding(padding: margin ?? EdgeInsets.zero, child: body);
-    if (onTap == null) return wrapped;
-    return PressableScale(onTap: onTap, child: wrapped);
-  }
-
-  BoxDecoration _plainSurface(BuildContext context, Color border) {
-    return BoxDecoration(
-      borderRadius: BorderRadius.circular(radius),
-      color: tint ?? AppTheme.surface,
-      border: Border.all(color: border, width: highlighted ? 1.3 : 1),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withOpacity(.035),
-          blurRadius: 8,
-          offset: const Offset(0, 3),
-        ),
-      ],
-    );
-  }
-
-  /// Glossy glass: a translucent fill with a bright top sheen, a light rim
-  /// and a soft shadow. Strength follows the user's intensity setting.
-  BoxDecoration _glassSurface(
-    BuildContext context,
-    Color border,
-    double intensity,
-  ) {
-    final base = tint ?? Colors.white;
-    final fillAlpha = (0.92 - 0.35 * intensity).clamp(0.5, 0.95);
-    final sheen = 0.35 + 0.5 * intensity;
-    return BoxDecoration(
-      borderRadius: BorderRadius.circular(radius),
-      color: base.withOpacity(fillAlpha),
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Colors.white.withOpacity(sheen),
-          Colors.white.withOpacity(0.0),
-          Colors.black.withOpacity(0.02 * intensity),
-        ],
-        stops: const [0.0, 0.55, 1.0],
+    final wrapped = Padding(
+      padding: margin ?? EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: onTap == null
+            ? surface
+            : Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: onTap,
+                  child: surface,
+                ),
+              ),
       ),
-      border: Border.all(
-        color: Colors.white.withOpacity(0.55 + 0.4 * intensity),
-        width: highlighted ? 1.4 : 1.1,
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withOpacity(0.05 + 0.08 * intensity),
-          blurRadius: 10 + 14 * intensity,
-          offset: Offset(0, 4 + 4 * intensity),
-        ),
-      ],
     );
+    return RepaintBoundary(child: wrapped);
   }
 }
 
-/// Section heading with a small brand rule — used to break long forms up.
+/// Section heading for grouped lists — a quiet label above a card.
 class SectionTitle extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -150,60 +86,40 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 10),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 3,
-            height: subtitle == null ? 20 : 36,
-            margin: const EdgeInsets.only(right: 10, top: 2),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(3),
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [AppTheme.textDark, AppTheme.muted],
+          Row(
+            children: [
+              if (icon != null) ...[
+                AppIcon(icon!, size: 16, color: AppColors.muted),
+                const SizedBox(width: 7),
+              ],
+              Flexible(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                    letterSpacing: .1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
+            Text(
+              subtitle!,
+              style: const TextStyle(
+                fontSize: 12.2,
+                height: 1.45,
+                color: AppColors.muted,
               ),
             ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (icon != null) ...[
-                      AppIcon(icon!, size: 17, color: AppTheme.primary),
-                      const SizedBox(width: 7),
-                    ],
-                    Flexible(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.textDark,
-                          letterSpacing: .2,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle!,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      height: 1.45,
-                      color: AppTheme.muted,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+          ],
         ],
       ),
     );
@@ -225,27 +141,26 @@ class StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: MotionPolicy.duration(context, 220),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withOpacity(.11),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: color.withOpacity(.34)),
+        color: color.withOpacity(.10),
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+        border: Border.all(color: color.withOpacity(.22)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            AppIcon(icon!, size: 13, color: color),
+            AppIcon(icon!, size: 12, color: color),
             const SizedBox(width: 5),
           ],
           Text(
             label,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: 11.4,
               color: color,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
@@ -254,7 +169,7 @@ class StatusPill extends StatelessWidget {
   }
 }
 
-/// Inline feedback banner (success / error / info) with an entrance animation.
+/// Inline feedback banner (success / error / info).
 class InfoBanner extends StatelessWidget {
   final String text;
   final Color color;
@@ -282,20 +197,20 @@ class InfoBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FadeSlideIn(
-      offset: const Offset(0, 10),
-      duration: MotionPolicy.duration(context, 320),
+      offset: const Offset(0, 8),
+      duration: MotionPolicy.duration(context, 280),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: color.withOpacity(.09),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withOpacity(.32)),
+          color: color.withOpacity(.07),
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          border: Border.all(color: color.withOpacity(.24)),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppIcon(icon, size: 18, color: color),
+            AppIcon(icon, size: 17, color: color),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -330,39 +245,33 @@ class EmptyState extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 30),
         child: Column(
           children: [
-            Pulse(
-              min: .95,
-              max: 1.05,
-              period: const Duration(milliseconds: 1900),
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppTheme.primary.withOpacity(.10),
-                  border: Border.all(color: AppTheme.primary.withOpacity(.35)),
-                ),
-                child: AppIcon(icon, size: 34, color: AppTheme.primary),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.mint,
               ),
+              child: AppIcon(icon, size: 30, color: AppColors.emerald),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Text(
               title,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textDark,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
               ),
             ),
             if (message != null) ...[
-              const SizedBox(height: 7),
+              const SizedBox(height: 6),
               Text(
                 message!,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 12.8,
-                  height: 1.55,
-                  color: AppTheme.muted,
+                  fontSize: 12.6,
+                  height: 1.5,
+                  color: AppColors.muted,
                 ),
               ),
             ],
@@ -373,7 +282,7 @@ class EmptyState extends StatelessWidget {
   }
 }
 
-/// Branded busy indicator used while papers/PDFs are generated.
+/// Non-blocking busy indicator used while papers/PDFs are generated.
 class BusyIndicator extends StatelessWidget {
   final String message;
   const BusyIndicator({super.key, this.message = 'Working...'});
@@ -386,35 +295,22 @@ class BusyIndicator extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 74,
-              height: 74,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  const HaloRing(size: 74, strokeWidth: 2.4),
-                  Pulse(
-                    enabled: true,
-                    min: .88,
-                    max: 1.06,
-                    period: const Duration(milliseconds: 1100),
-                    child: const AppIcon(
-                      PhosphorIcons.magicWand,
-                      color: AppTheme.primary,
-                      size: 26,
-                    ),
-                  ),
-                ],
+            const SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: AppColors.emerald,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Text(
               message,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 13.2,
+                fontSize: 13,
                 height: 1.5,
-                color: AppTheme.muted,
+                color: AppColors.muted,
               ),
             ),
           ],

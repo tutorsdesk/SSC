@@ -8,7 +8,7 @@ import '../services/subscription_state.dart';
 import '../widgets/app_loader.dart';
 import '../widgets/animations.dart';
 import 'auth_choice_screen.dart';
-import 'teacher_home_screen.dart';
+import 'workspace_shell.dart';
 
 /// App gatekeeper —
 ///  • not signed in → welcome / sign-in screen
@@ -102,7 +102,7 @@ class _RootGateState extends State<RootGate> {
         return SoftSwitcher(
           duration: const Duration(milliseconds: 180),
           child: snap.data == true
-              ? const TeacherHomeScreen(key: ValueKey('teacher'))
+              ? const WorkspaceShell(key: ValueKey('workspace'))
               : const AuthChoiceScreen(key: ValueKey('auth')),
         );
       },

@@ -53,9 +53,11 @@ void main() {
   runApp(const ALearningApp());
   // The update check starts with the app, not after sign-in or the library
   // restore, so a new build is offered as soon as the app opens.
-  WidgetsBinding.instance.addPostFrameCallback(
-    (_) => unawaited(AppUpdateDialogs.checkOnStartup()),
-  );
+  if (!AppSettings.offlineMode.value) {
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(AppUpdateDialogs.checkOnStartup()),
+    );
+  }
 }
 
 List<BootStep> _bootSteps() => [

@@ -150,15 +150,17 @@ void main() {
       expect(src.contains('sendOtp'), isFalse);
     });
 
-    test('the teacher dashboard has a dedicated desktop workspace', () {
-      final src =
+    test('the workspace shell keeps one rail, one bottom bar', () {
+      final shell = File('lib/screens/workspace_shell.dart').readAsStringSync();
+      expect(shell.contains('width >= 900'), isTrue);
+      expect(shell.contains('TdSideRail'), isTrue);
+      expect(shell.contains('TdBottomBar'), isTrue);
+      expect(shell.contains('IndexedStack'), isTrue);
+
+      final home =
           File('lib/screens/teacher_home_screen.dart').readAsStringSync();
-      expect(src.contains('width >= 900'), isTrue);
-      expect(src.contains('_desktopHome()'), isTrue);
-      expect(src.contains('width: 232'), isTrue);
-      expect(src.contains('Ready for your next class?'), isTrue);
-      expect(src.contains('ReferenceBottomBar(onSettings: _openSettings)'),
-          isTrue);
+      expect(home.contains('Quick Actions'), isTrue);
+      expect(home.contains('BUY PLANS'), isFalse);
     });
 
     test('authentication forms stay centered at desktop widths', () {

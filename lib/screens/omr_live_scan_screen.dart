@@ -12,11 +12,11 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../services/omr/omr_quality.dart';
 import '../services/omr/omr_store.dart';
-import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../services/local_diagnostics.dart';
 import '../widgets/motion_policy.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/td_ui.dart';
 
 /// One sheet, back from the scanner: its saved record plus the verdict
 /// overlay drawn on its own photo, for the flash and the batch list.
@@ -582,140 +582,40 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                 ),
               ),
             ],
-            // Top bar: close, the paper pill, and the batch counter.
+            // Top bar: close, the paper pill, and the scanned counter.
             Positioned(
               top: 8,
-              left: 8,
-              right: 8,
+              left: 10,
+              right: 10,
               child: Row(
                 children: [
-                  _round(PhosphorIcons.x, _close),
+                  _glassRound(
+                    PhosphorIconsRegular.x,
+                    _close,
+                    tooltip: 'Close the camera',
+                  ),
                   const SizedBox(width: 8),
                   if (_batch) _pill(),
                   const Spacer(),
-                  if (_batch && _sheets.isNotEmpty) ...[
-                    _counterPill(),
-                    const SizedBox(width: 8),
-                    _doneButton(),
-                  ] else if (!_batch)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Text(
-                        'OMR live scan',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+                  if (_batch && _sheets.isNotEmpty) _counterPill(),
                 ],
               ),
             ),
-            // Capture flash.
+            // The verdict for the sheet that was just read.
             if (_flash != null)
               Positioned(
                 left: 12,
                 right: 12,
-                top: 62,
+                bottom: 108,
                 child: _flashCard(_flash!),
               ),
-            // Bottom controls.
+            // Bottom controls: gallery · batch/auto · shutter · done.
             if (!_starting && _error == null)
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 16,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_filing)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 10),
-                        child: Text(
-                          'Reading the sheet…',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        _round(
-                          PhosphorIcons.imagesDuotone,
-                          _openGallery,
-                          label: 'Gallery',
-                        ),
-                        const SizedBox(width: 14),
-                        GestureDetector(
-                          onTap: _capturing || _filing ? null : _capture,
-                          child: Container(
-                            width: 74,
-                            height: 74,
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white,
-                            ),
-                            child: _capturing || _filing
-                                ? const Padding(
-                                    padding: EdgeInsets.all(20),
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: AppColors.omr,
-                                    ),
-                                  )
-                                : const AppIcon(
-                                    PhosphorIcons.camera,
-                                    color: AppColors.omr,
-                                    size: 34,
-                                  ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        GestureDetector(
-                          onTap: () =>
-                              setState(() => _autoCapture = !_autoCapture),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color:
-                                  _autoCapture ? AppColors.omr : Colors.black54,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(
-                                color: _autoCapture
-                                    ? AppColors.omr
-                                    : Colors.white54,
-                              ),
-                            ),
-                            child: Text(
-                              _batch
-                                  ? (_autoCapture ? 'Batch: ON' : 'Batch: OFF')
-                                  : (_autoCapture ? 'Auto: ON' : 'Auto: OFF'),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                left: 10,
+                right: 10,
+                bottom: 12,
+                child: _bottomBar(),
               ),
           ],
         ),
@@ -723,10 +623,14 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     );
   }
 
+
   /// `Physics · 30Q · Set ক` — tap to switch paper without leaving the
   /// camera. The scanner screen owns the papers, so it supplies the text
   /// (a listenable, so a switch updates this pill in place) and shows the
   /// picker on top of this route.
+  /// `Physics 30Q Set A ▾` — the translucent white pill the mockup shows at
+  /// the top of the camera. Tapping it swaps the paper without leaving the
+  /// scan (the scanner screen owns the picker).
   Widget _pill() {
     final config = _config!;
     return ValueListenableBuilder<String>(
@@ -734,33 +638,32 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
       builder: (context, text, _) => GestureDetector(
         onTap: _filing ? null : () => config.onPickPaper(context),
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 220),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          constraints: const BoxConstraints(maxWidth: 226),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
           decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.62),
+            color: Colors.white.withOpacity(.93),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.white24),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const AppIcon(
-                PhosphorIcons.caretRight,
-                size: 12,
-                color: Colors.white70,
-              ),
-              const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                    fontSize: 12.4,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
+              ),
+              const SizedBox(width: 4),
+              const TdIcon(
+                PhosphorIconsRegular.caretDown,
+                size: 11,
+                color: AppColors.text,
               ),
             ],
           ),
@@ -770,87 +673,70 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
   }
 
   Widget _counterPill() => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.62),
+          color: Colors.white.withOpacity(.93),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white24),
         ),
-        child: Text(
-          '${_sheets.length} scanned',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
-
-  Widget _doneButton() => GestureDetector(
-        onTap: _finish,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            color: AppColors.omr,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: const Text(
-            'Done',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.emerald,
+              ),
             ),
-          ),
+            const SizedBox(width: 6),
+            Text(
+              '${_sheets.length} Scanned',
+              style: const TextStyle(
+                color: AppColors.text,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       );
 
   static String rollOrDash(String roll) => roll.isEmpty ? '—' : roll;
 
-  /// The one-second payoff: the sheet's own photo with its verdicts, and
-  /// the score in words.
-  /// `Nusrat Jahan (004521)` with a roster, `Roll 004521` without.
-  static String _who(OmLiveSheet sheet) {
-    final name = sheet.studentName?.trim() ?? '';
-    final roll = rollOrDash(sheet.record.roll);
-    if (name.isEmpty) return 'Roll $roll';
-    return '$name ($roll)';
-  }
-
+  /// The one-second payoff: who the sheet belongs to, what it scored, and a
+  /// way to shoot it again — a white toast over the live preview.
   Widget _flashCard(OmLiveSheet sheet) {
     final flagged = sheet.needsReview;
-    final accent = flagged ? const Color(0xFFE08700) : const Color(0xFF12A150);
+    final tone = flagged ? AppColors.amberInk : AppColors.emerald;
+    final name = sheet.studentName?.trim() ?? '';
+    final roll = rollOrDash(sheet.record.roll);
     final total = sheet.record.total;
     return GestureDetector(
       onTap: _dismissFlash,
       child: Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.78),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: accent, width: 1.4),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: AppShadows.floating,
         ),
         child: Row(
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox(
-                width: 46,
-                height: 60,
-                child: sheet.overlay == null
-                    ? Container(
-                        color: Colors.white12,
-                        child: const AppIcon(
-                          PhosphorIcons.fileText,
-                          size: 20,
-                          color: Colors.white70,
-                        ),
-                      )
-                    : Image.memory(
-                        sheet.overlay!,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                      ),
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: flagged ? AppColors.amberCta : AppColors.emerald,
+              ),
+              alignment: Alignment.center,
+              child: TdIcon(
+                flagged
+                    ? PhosphorIconsRegular.warningCircle
+                    : PhosphorIconsFill.checkCircle,
+                size: 16,
+                color: flagged ? AppColors.amberInk : Colors.white,
               ),
             ),
             const SizedBox(width: 10),
@@ -860,52 +746,56 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '${_who(sheet)} · ${sheet.record.score}/$total '
-                    '${flagged ? '!' : '✓'}',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
+                    name.isEmpty ? 'Roll $roll' : name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.text,
+                      fontSize: 13.4,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (sheet.note != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        sheet.note!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  GestureDetector(
-                    onTap: _rescanLast,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white12,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Text(
-                        'Rescan',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                  const SizedBox(height: 1),
+                  Text(
+                    sheet.note == null ? 'Roll $roll' : 'Roll $roll · ${sheet.note}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 11.2,
                     ),
                   ),
                 ],
               ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${sheet.record.score}/$total',
+                  style: TextStyle(
+                    color: tone,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                GestureDetector(
+                  onTap: _rescanLast,
+                  child: const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Rescan',
+                      style: TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -913,39 +803,177 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     );
   }
 
-  Widget _round(Object icon, VoidCallback onTap, {String? label}) =>
-      GestureDetector(
-        onTap: onTap,
+  /// Gallery · Batch/Auto · shutter · Done.
+  Widget _bottomBar() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            _glassRound(
+              PhosphorIconsRegular.image,
+              _openGallery,
+              tooltip: 'Choose a photo from the gallery',
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: _modeToggle(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _shutter(),
+            if (_batch && _sheets.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              _donePill(),
+            ],
+          ],
+        ),
+        if (_filing)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text(
+              'Reading the sheet…',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 12.4,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _glassRound(
+    IconData icon,
+    VoidCallback onTap, {
+    String? tooltip,
+  }) {
+    final button = GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(.45),
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: TdIcon(icon, size: 18, color: Colors.white),
+      ),
+    );
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip, child: button);
+  }
+
+  /// `Batch | Auto` — the quiet two-state pill. Batch is decided by the screen
+  /// that opened the camera; Auto can be flipped right here.
+  Widget _modeToggle() {
+    Widget segment(String label, bool active, [VoidCallback? onTap]) =>
+        GestureDetector(
+          onTap: onTap,
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? AppColors.emerald : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: active ? Colors.white : Colors.white70,
+                fontSize: 11.6,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(.45),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          segment('Batch', _batch),
+          segment(
+            'Auto',
+            _autoCapture,
+            () => setState(() => _autoCapture = !_autoCapture),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _shutter() => GestureDetector(
+        onTap: _capturing || _filing ? null : _capture,
         child: Container(
-          height: 40,
-          padding: EdgeInsets.symmetric(horizontal: label == null ? 0 : 12),
-          width: label == null ? 40 : null,
-          decoration: const BoxDecoration(
-            color: Colors.black54,
-            shape: BoxShape.rectangle,
-            borderRadius: BorderRadius.all(Radius.circular(20)),
+          width: 58,
+          height: 58,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white,
+            border: Border.all(color: Colors.white, width: 2),
+            boxShadow: AppShadows.floating,
+          ),
+          alignment: Alignment.center,
+          child: _capturing || _filing
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: AppColors.emerald,
+                  ),
+                )
+              : const TdIcon(
+                  PhosphorIconsFill.camera,
+                  size: 26,
+                  color: AppColors.emerald,
+                ),
+        ),
+      );
+
+  Widget _donePill() => GestureDetector(
+        onTap: _finish,
+        child: Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: AppColors.emerald,
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              AppIcon(icon, color: Colors.white, size: 21),
-              if (label != null) ...[
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
+              const TdIcon(
+                PhosphorIconsRegular.check,
+                size: 15,
+                color: Colors.white,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                'Done',
+                style: AppTypography.button.copyWith(
+                  color: Colors.white,
+                  fontSize: 12.8,
                 ),
-              ],
+              ),
             ],
           ),
         ),
       );
 }
+
 
 /// What the camera hands back to the scanner screen.
 class OmLiveResult {

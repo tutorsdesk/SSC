@@ -18,6 +18,7 @@ import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../widgets/app_icon.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/td_ui.dart';
 import '../widgets/omr_answer_review.dart';
 import 'omr_exam_history_screen.dart';
 import 'omr_roster_sheet.dart';
@@ -784,38 +785,60 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
     final rows = _visible;
     final absent = _absent;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Class summary'),
-        actions: [
-          IconButton(
-            tooltip: 'Exam history',
-            onPressed: () => openOmExamHistory(
-              context,
-              onOpen: openOmArchivedExam,
-            ),
-            icon: const AppIcon(PhosphorIcons.clockCounterClockwise, size: 20),
-          ),
-          IconButton(
-            tooltip: 'Export / share PDF',
-            onPressed: _records.isEmpty ? null : _sharePdf,
-            icon: const AppIcon(PhosphorIcons.fileText),
-          ),
-          if (widget.onAnalytics != null)
-            IconButton(
-              tooltip: 'Analytics',
-              onPressed: () async => widget.onAnalytics!(),
-              icon: const AppDuotoneIcon(PhosphorIcons.chartBarDuotone),
-            ),
-        ],
-      ),
+      backgroundColor: AppColors.canvas,
       body: SafeArea(
-        child: ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+        child: Column(
           children: [
-            _summaryCard(summary, flagged.length),
-            const SizedBox(height: 10),
-            _shareRow(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: TdTopBar(
+                title: _title,
+                centered: true,
+                onBack: () => Navigator.of(context).maybePop(),
+                actions: [
+                  TdIconButton(
+                    icon: PhosphorIconsRegular.clockCounterClockwise,
+                    tooltip: 'Exam history',
+                    onTap: () => openOmExamHistory(
+                      context,
+                      onOpen: openOmArchivedExam,
+                    ),
+                  ),
+                  TdIconButton(
+                    icon: PhosphorIconsRegular.shareNetwork,
+                    tooltip: 'Export / share PDF',
+                    onTap: _records.isEmpty ? null : _sharePdf,
+                  ),
+                  if (widget.onAnalytics != null)
+                    TdIconButton(
+                      icon: PhosphorIconsRegular.chartBar,
+                      tooltip: 'Analytics',
+                      onTap: () async => widget.onAnalytics!(),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(child: _body(summary, flagged.length, rows, absent)),
+          ],
+        ),
+      ),
+      bottomNavigationBar: _bottomActions(),
+    );
+  }
+
+  /// The scrollable half of the summary: numbers, the nudge, the roster and
+  /// every sheet in the sitting.
+  Widget _body(
+    OmBatchSummary summary,
+    int flagged,
+    List<OmScanRecord> rows,
+    List<OmRosterEntry> absent,
+  ) {
+    return ListView(
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+          children: [
+            _summaryCard(summary, flagged),
             const SizedBox(height: 12),
             _sortRow(),
             const SizedBox(height: 6),
@@ -833,23 +856,42 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
             if (absent.isNotEmpty) ..._absentSection(absent),
             ..._missSection(),
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _finish,
-                icon: const AppIcon(
-                  PhosphorIcons.checkCircle,
-                  color: AppColors.onColor,
-                  size: 18,
-                ),
-                label: Text('Done · ${_records.length} sheets'),
+            TdPrimaryButton(
+              label: 'Done · ${_records.length} sheets',
+              leadingIcon: PhosphorIconsRegular.checkCircle,
+              onPressed: _finish,
+            ),
+          ],
+    );
+  }
+
+  /// Share Summary · Export PDF, pinned to the bottom of the page.
+  Widget _bottomActions() => Container(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.hairline)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: TdGhostButton(
+                label: 'Share Summary',
+                icon: PhosphorIconsRegular.shareNetwork,
+                onPressed: _records.isEmpty ? null : _shareSheet,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TdPrimaryButton(
+                label: 'Export PDF',
+                leadingIcon: PhosphorIconsRegular.filePdf,
+                onPressed: _records.isEmpty ? null : _sharePdf,
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
+      );
 
   Widget _summaryCard(OmBatchSummary summary, int flagged) {
     final roster = _roster;
@@ -881,38 +923,17 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
           const SizedBox(height: 12),
           Row(
             children: [
-              _stat('${summary.count}', 'scanned'),
-              _stat('${summary.averagePercent.round()}%', 'average'),
-              _stat('${summary.bestPercent.round()}%', 'highest'),
-              _stat('${summary.worstPercent.round()}%', 'lowest'),
+              _stat('${summary.count}', 'Scanned'),
+              _stat('${summary.averagePercent.round()}%', 'Avg Score'),
+              _stat('${summary.unclear}', 'Unclear', color: AppColors.amberInk),
             ],
           ),
           if (flagged > 0) ...[
             const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _stepping ? null : _stepFlagged,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.warning,
-                  foregroundColor: AppColors.onColor,
-                ),
-                icon: _stepping
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.onColor,
-                        ),
-                      )
-                    : const AppIcon(
-                        PhosphorIcons.caretRight,
-                        size: 17,
-                        color: AppColors.onColor,
-                      ),
-                label: Text('Review $flagged unclear'),
-              ),
+            TdAmberBanner(
+              text: 'Review $flagged unclear',
+              showChevron: true,
+              onTap: _stepping ? null : _stepFlagged,
             ),
           ] else ...[
             const SizedBox(height: 12),
@@ -1000,50 +1021,22 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
     );
   }
 
-  Widget _shareRow() {
-    final empty = _records.isEmpty;
-    return Row(
-      children: [
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: empty ? null : _shareSheet,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.omr,
-              foregroundColor: AppColors.onColor,
-              minimumSize: const Size(0, 44),
-            ),
-            icon: const AppIcon(
-              PhosphorIcons.shareNetwork,
-              size: 17,
-              color: AppColors.onColor,
-            ),
-            label: const Text('Share summary'),
-          ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          height: 44,
-          child: OutlinedButton.icon(
-            onPressed: empty ? null : _copySummary,
-            icon: const AppIcon(PhosphorIcons.copy, size: 16),
-            label: const Text('Copy'),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _stat(String value, String label) => Expanded(
+  Widget _stat(String value, String label, {Color? color}) => Expanded(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               value,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              style: TextStyle(
+                fontSize: 18,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+                color: color ?? AppColors.text,
+              ),
             ),
             Text(
               label,
-              style: const TextStyle(fontSize: 10.5, color: AppTheme.muted),
+              style: const TextStyle(fontSize: 10.8, color: AppColors.muted),
             ),
           ],
         ),

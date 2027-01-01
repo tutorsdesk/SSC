@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import '../widgets/offline_banner.dart';
-import 'package:flutter/services.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../models/subscription_entitlement.dart';
@@ -10,17 +9,9 @@ import '../services/app_style.dart';
 import '../services/auth_service.dart';
 import '../services/rupantor_pay_service.dart';
 import '../services/subscription_state.dart';
-import '../theme/app_theme.dart';
-import '../widgets/animations.dart';
-import '../widgets/glass_card.dart';
+import '../theme/design_tokens.dart';
 import '../widgets/problem_dialog.dart';
-import '../widgets/app_icon.dart';
-
-String _planIconName(SubscriptionPlan plan) => switch (plan) {
-      SubscriptionPlan.professional => 'PROFESSIONAL',
-      SubscriptionPlan.pro => 'PRO',
-      SubscriptionPlan.basic || SubscriptionPlan.free => 'BASIC-2',
-    };
+import '../widgets/td_ui.dart';
 
 class _PlanFeature {
   final IconData icon;
@@ -267,7 +258,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
               const SizedBox(height: 14),
               Text(
                 'Payment reference: $trxId',
-                style: const TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
               ),
             ],
           ),
@@ -411,573 +402,368 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   }
 
   // ── UI ───────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _hasPaidPlan
-              ? "Tutor's Desk ${SubscriptionState.instance.entitlement.plan.displayName}"
-              : 'Choose a plan',
-          style: TextStyle(
-            fontFamily: _hasPaidPlan ? 'Bartino Outline' : null,
-            fontSize: _hasPaidPlan ? 22 : null,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
+      backgroundColor: AppColors.canvas,
       body: SafeArea(
-        child: SoftSwitcher(
-          child: _loading
-              ? const BusyIndicator(
-                  key: ValueKey('loading'),
-                  message: 'Checking your licence...',
-                )
-              : (_hasPaidPlan && !_showPlanPicker ? _proBody() : _buyBody()),
-        ),
-      ),
-    );
-  }
-
-  // ══ Pro tutors ══════════════════════════════════════════════════
-  Widget _proBody() {
-    final activePlan = _displayPlan(SubscriptionState.instance.entitlement);
-    final activeFeatures = _featuresFor(activePlan);
-    return Center(
-      key: const ValueKey('pro'),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: FadeSlideIn(
-          child: GlassCard(
-            highlighted: true,
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 110,
-                  height: 110,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      const HaloRing(size: 110, strokeWidth: 2.6),
-                      Pulse(
-                        min: .93,
-                        max: 1.07,
-                        period: const Duration(milliseconds: 1800),
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppTheme.primary.withOpacity(.12),
-                            border: Border.all(
-                              color: AppTheme.primary.withOpacity(.5),
-                              width: 1.4,
-                            ),
-                          ),
-                          child: AppIcon.asset(
-                            _planIconName(activePlan.plan),
-                            color: AppTheme.accent,
-                            size: 52,
-                            semanticLabel: '${activePlan.label} plan',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 22),
-                Text(
-                  '${activePlan.label} is active',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.textDark,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: .4,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _planSummary(activePlan),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.muted,
-                    fontSize: 13.5,
-                    height: 1.7,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                for (final feature in activeFeatures)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 7),
-                    child: Row(
-                      children: [
-                        AppIcon(
-                          feature.included
-                              ? PhosphorIcons.checkCircle
-                              : PhosphorIcons.lock,
-                          color: feature.included
-                              ? AppTheme.accent
-                              : AppTheme.muted,
-                          size: 17,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '${feature.title}: ${feature.detail}',
-                            style: const TextStyle(
-                              color: AppTheme.muted,
-                              fontSize: 12,
-                              height: 1.35,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _buying ? null : _renewCurrentPlan,
-                    icon: const AppIcon(PhosphorIcons.receipt, size: 18),
-                    label: Text(
-                      _buying
-                          ? 'Starting secure checkout…'
-                          : 'Pay monthly subscription bill',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _buying ? null : _openPlanPicker,
-                    icon: const AppIcon(
-                      PhosphorIcons.arrowsClockwise,
-                      size: 18,
-                    ),
-                    label: const Text('Change plan'),
-                  ),
-                ),
-              ],
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.gutter - 8,
+              ),
+              child: TdTopBar(
+                title: 'Plan & Billing',
+                onBack: () => Navigator.of(context).maybePop(),
+              ),
             ),
-          ),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: AppColors.emerald,
+                      ),
+                    )
+                  : (_hasPaidPlan && !_showPlanPicker
+                      ? _proBody()
+                      : _buyBody()),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  // ══ Free tutors ═════════════════════════════════════════════════
-  Widget _buyBody() {
-    final currentPlan = SubscriptionState.instance.entitlement.plan;
-    // An active plan is renewed through the dedicated monthly-payment action,
-    // so the change-plan picker only presents genuine alternatives. Once the
-    // subscription expires, effective entitlement becomes Free and the old
-    // plan is shown again for purchase.
-    final visiblePlans = _hasPaidPlan
-        ? _plans.where((plan) => plan.plan != currentPlan).toList()
-        : _plans;
-    final selectedPlan = _plan;
-    final features = selectedPlan == null
-        ? const <_PlanFeature>[]
-        : _featuresFor(selectedPlan);
-
+  // ══ Paid plan ═══════════════════════════════════════════════════
+  Widget _proBody() {
+    final entitlement = SubscriptionState.instance.entitlement;
+    final activePlan = _displayPlan(entitlement);
+    final features = _featuresFor(activePlan);
     return ListView(
-      key: const ValueKey('buy'),
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.gutter,
+        4,
+        AppSpacing.gutter,
+        28,
+      ),
       children: [
-        GlassCard(
+        TdCard(
           highlighted: true,
+          color: AppColors.mint,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Pulse(
-                    min: .95,
-                    max: 1.06,
-                    period: const Duration(milliseconds: 2100),
-                    child: selectedPlan == null
-                        ? const AppIcon(
-                            PhosphorIcons.crown,
-                            color: AppTheme.accent,
-                            size: 32,
-                          )
-                        : AppIcon.asset(
-                            _planIconName(selectedPlan.plan),
-                            color: AppTheme.accent,
-                            size: 38,
-                            semanticLabel: '${selectedPlan.label} plan',
-                          ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
+                  const Expanded(
                     child: Text(
-                      selectedPlan == null
-                          ? "Choose a Tutor's Desk plan"
-                          : '${selectedPlan.label} plan',
-                      style: const TextStyle(
-                        color: AppTheme.textDark,
-                        fontSize: 21,
-                        fontWeight: FontWeight.w900,
+                      'Current Plan',
+                      style: TextStyle(
+                        fontSize: 13.6,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text,
                       ),
                     ),
                   ),
+                  TdInlinePill(
+                    '${activePlan.label} Active',
+                    tone: TdTone.emerald,
+                    icon: PhosphorIconsRegular.sealCheck,
+                  ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
-                selectedPlan == null
-                    ? 'Select a plan to see exactly what is included.'
-                    : 'Secure checkout — ${selectedPlan.label} activates automatically after payment.',
+                _priceText(activePlan),
                 style: const TextStyle(
-                  color: AppTheme.accent,
-                  fontSize: 14.5,
+                  fontSize: 22,
+                  height: 1.1,
                   fontWeight: FontWeight.w700,
-                  height: 1.4,
+                  letterSpacing: -.3,
+                  color: AppColors.text,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                _renewalLine(entitlement),
+                style: const TextStyle(
+                  fontSize: 11.8,
+                  color: AppColors.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        const TdSectionHeading('What this plan includes'),
+        TdCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: Column(
+            children: [
+              for (final feature in features)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TdIcon(
+                        feature.included
+                            ? feature.icon
+                            : PhosphorIconsRegular.lock,
+                        size: 16,
+                        color: feature.included
+                            ? AppColors.emerald
+                            : AppColors.muted,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              feature.title,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.text,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              feature.detail,
+                              style: const TextStyle(
+                                fontSize: 11.4,
+                                height: 1.35,
+                                color: AppColors.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        TdPrimaryButton(
+          label: _buying ? 'Starting secure checkout…' : 'Manage Plan',
+          onPressed: _buying ? null : _renewCurrentPlan,
+        ),
+        const SizedBox(height: 10),
+        TdGhostButton(
+          label: 'Change plan',
+          onPressed: _buying ? null : _openPlanPicker,
+        ),
+      ],
+    );
+  }
+
+  // ══ Choosing a plan ═════════════════════════════════════════════
+  Widget _buyBody() {
+    final currentPlan = SubscriptionState.instance.entitlement.plan;
+    // An active plan is renewed through the monthly-payment action, so the
+    // change-plan list only presents genuine alternatives. Once it expires,
+    // the effective plan is Free and every plan is offered again.
+    final visiblePlans = _hasPaidPlan
+        ? _plans.where((plan) => plan.plan != currentPlan).toList()
+        : _plans;
+    final selected = _plan;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.gutter,
+        4,
+        AppSpacing.gutter,
+        28,
+      ),
+      children: [
+        TdCard(
+          highlighted: true,
+          color: AppColors.mint,
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const TdIcon(
+                PhosphorIconsRegular.crown,
+                size: 20,
+                color: AppColors.emerald,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _hasPaidPlan
+                          ? 'Choose a new plan'
+                          : "Choose a Tutor's Desk plan",
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'Prices below are read live from the plan table; the '
+                      'charge is in BDT.',
+                      style: TextStyle(
+                        fontSize: 11.6,
+                        height: 1.4,
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 18),
-        SectionTitle(
-          title: selectedPlan == null
-              ? "What's included"
-              : '${selectedPlan.label} includes',
-          icon: PhosphorIcons.checkCircle,
-        ),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 180),
-          child: Column(
-            key: ValueKey(selectedPlan?.id ?? 'no-plan'),
-            children: [
-              for (final feature in features)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: GlassCard(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(9),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: feature.included
-                                ? AppTheme.primary.withOpacity(.12)
-                                : AppTheme.muted.withOpacity(.08),
-                            border: Border.all(
-                              color: feature.included
-                                  ? AppTheme.primary.withOpacity(.32)
-                                  : AppTheme.border,
-                            ),
-                          ),
-                          child: AppIcon(
-                            feature.icon,
-                            color: feature.included
-                                ? AppTheme.accent
-                                : AppTheme.muted,
-                            size: 19,
-                          ),
-                        ),
-                        const SizedBox(width: 13),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                feature.title,
-                                style: TextStyle(
-                                  color: feature.included
-                                      ? AppTheme.textDark
-                                      : AppTheme.muted,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                feature.detail,
-                                style: const TextStyle(
-                                  color: AppTheme.muted,
-                                  fontSize: 11.8,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        AppIcon(
-                          feature.included
-                              ? PhosphorIcons.checkCircle
-                              : PhosphorIcons.lock,
-                          color: feature.included
-                              ? AppTheme.accent
-                              : AppTheme.muted,
-                          size: 19,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        const TdSectionHeading('Available Plans'),
+        if (_plans.isEmpty)
+          const TdCard(
+            child: Text(
+              'Plans could not be loaded. Check your connection and try again.',
+              style: TextStyle(fontSize: 12.6, color: AppColors.muted),
+            ),
+          )
+        else
+          for (final plan in visiblePlans) _planCard(plan),
+        const SizedBox(height: 6),
+        const Text(
+          'Secure checkout · the plan activates once the payment is verified.',
+          style: TextStyle(fontSize: 11.4, color: AppColors.muted),
         ),
         const SizedBox(height: 12),
-        const SectionTitle(title: 'Choose a plan', icon: PhosphorIcons.receipt),
-        for (final plan in visiblePlans) _planCard(plan),
-        if (visiblePlans.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Text(
-              'Plans are temporarily unavailable. Check your connection and try again.',
-              style: TextStyle(color: AppTheme.muted),
-            ),
-          ),
-        const SizedBox(height: 16),
-        PressableScale(
-          onTap: _buying || _plan == null ? null : _buy,
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppTheme.primary, AppTheme.primaryDark],
-              ),
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: AppTheme.primary.withOpacity(.35),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (_buying)
-                  const SizedBox(
-                    width: 17,
-                    height: 17,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                else
-                  const AppIcon(
-                    PhosphorIcons.wallet,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                const SizedBox(width: 10),
-                Text(
-                  _buying
-                      ? 'Starting secure checkout…'
-                      : _plan == null
-                          ? 'Plans unavailable'
-                          : 'Pay ${_plan!.amount.toString().replaceAll(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), r'$1,')} via secure checkout',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Center(
-          child: Text(
-            selectedPlan == null
-                ? 'Select a plan before starting payment.'
-                : 'You will be redirected to secure checkout. The app activates '
-                    '${selectedPlan.label} automatically after server verification.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 11,
-              color: AppTheme.muted,
-              height: 1.5,
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        GlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionTitle(title: 'Support', icon: PhosphorIcons.headset),
-              const Text(
-                'Payment problems, refunds or questions — contact support. '
-                'Never share your payment PIN or payment credentials inside '
-                'the app.',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.6,
-                  color: AppTheme.muted,
-                ),
-              ),
-              const SizedBox(height: 14),
-              PressableScale(
-                onTap: () {
-                  Clipboard.setData(
-                    const ClipboardData(text: SubscriptionScreen.hotline),
-                  );
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Support number copied')),
-                  );
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 13,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    color: AppTheme.primary.withOpacity(.10),
-                    border: Border.all(
-                      color: AppTheme.primary.withOpacity(.35),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const AppIcon(
-                        PhosphorIcons.headset,
-                        color: AppTheme.accent,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 11),
-                      const Expanded(
-                        child: Text(
-                          SubscriptionScreen.hotline,
-                          style: TextStyle(
-                            color: AppTheme.textDark,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: .6,
-                          ),
-                        ),
-                      ),
-                      const AppIcon(
-                        PhosphorIcons.copy,
-                        color: AppTheme.muted,
-                        size: 17,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+        TdPrimaryButton(
+          label:
+              _buying ? 'Starting secure checkout…' : 'Continue to payment',
+          onPressed: (_buying || selected == null) ? null : _buy,
         ),
       ],
     );
   }
 
   Widget _planCard(RupantorPlan plan) {
+    final current = _hasPaidPlan &&
+        SubscriptionState.instance.entitlement.plan == plan.plan;
     final selected = _plan?.id == plan.id;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: PressableScale(
+      child: TdCard(
         onTap: _buying ? null : () => setState(() => _plan = plan),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            color: selected ? AppTheme.primary.withOpacity(.08) : AppTheme.card,
-            border: Border.all(
-              color: selected ? AppTheme.primary : AppTheme.border,
-              width: selected ? 1.6 : 1,
-            ),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: AppTheme.primary.withOpacity(.18),
-                      blurRadius: 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            children: [
-              AppIcon.asset(
-                _planIconName(plan.plan),
-                size: 34,
-                color: AppTheme.textDark,
-                semanticLabel: '${plan.label} plan',
-              ),
-              const SizedBox(width: 12),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected ? AppTheme.primary : AppTheme.border,
-                    width: 2,
-                  ),
-                ),
-                child: selected
-                    ? Center(
-                        child: Container(
-                          width: 12,
-                          height: 12,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppTheme.primary,
+        highlighted: selected || current,
+        color: selected || current ? AppColors.mint : null,
+        padding: const EdgeInsets.fromLTRB(14, 13, 12, 13),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          plan.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.text,
                           ),
                         ),
-                      )
-                    : null,
+                      ),
+                      if (current) ...[
+                        const SizedBox(width: 8),
+                        const TdInlinePill('Current', tone: TdTone.emerald),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _planSummary(plan),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.2,
+                      height: 1.35,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      plan.label,
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textDark,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      plan.periodText,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.muted,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _planSummary(plan),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppTheme.muted,
-                        height: 1.25,
-                      ),
-                    ),
-                  ],
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  _priceText(plan),
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                  ),
                 ),
+                const SizedBox(height: 3),
+                Text(
+                  plan.monthlyPaperLimit == null
+                      ? 'Unlimited papers'
+                      : '${plan.monthlyPaperLimit} papers/month',
+                  style: const TextStyle(
+                    fontSize: 10.8,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+            if (selected || current) ...[
+              const SizedBox(width: 8),
+              const TdIcon(
+                PhosphorIconsFill.checkCircle,
+                size: 18,
+                color: AppColors.emerald,
               ),
-              const AppIcon(PhosphorIcons.caretRight, color: AppTheme.muted),
             ],
-          ),
+          ],
         ),
       ),
     );
+  }
+
+  String _priceText(RupantorPlan plan) {
+    final monthly = plan.durationDays >= 28 && plan.durationDays <= 31;
+    return monthly
+        ? '৳${plan.priceBdt} / mo'
+        : '৳${plan.priceBdt} / ${plan.durationDays}d';
+  }
+
+  String _renewalLine(SubscriptionEntitlement entitlement) {
+    final expires = entitlement.expiresAt?.toLocal();
+    if (expires == null) return 'Active on this account';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return 'Renews on ${expires.day} ${months[expires.month - 1]} '
+        '${expires.year}';
   }
 }

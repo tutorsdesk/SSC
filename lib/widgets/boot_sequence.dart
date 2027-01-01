@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../services/local_diagnostics.dart';
+import '../theme/design_tokens.dart';
 import 'app_loader.dart';
 import 'app_icon.dart';
 
@@ -64,7 +65,7 @@ class _BootSequenceState extends State<BootSequence> {
     if (completed == widget.steps.length) return widget.child;
     if (!failed) return const AppLoader();
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.canvas,
       body: SafeArea(
         child: Center(
           child: Padding(
@@ -75,14 +76,14 @@ class _BootSequenceState extends State<BootSequence> {
                 const AppIcon(
                   PhosphorIcons.warningCircle,
                   size: 40,
-                  color: Colors.grey,
+                  color: AppColors.muted,
                 ),
                 const SizedBox(height: 16),
                 const Text(
                   'We could not finish opening the app.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: Colors.black,
+                    color: AppColors.text,
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
                   ),
@@ -91,13 +92,13 @@ class _BootSequenceState extends State<BootSequence> {
                 const Text(
                   'Your saved data has not been cleared.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey),
+                  style: TextStyle(color: AppColors.muted),
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
                   onPressed: start,
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.black,
+                    backgroundColor: AppColors.emerald,
                     foregroundColor: Colors.white,
                   ),
                   icon: const AppIcon(PhosphorIcons.arrowClockwise),

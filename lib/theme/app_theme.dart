@@ -63,10 +63,10 @@ class AppTheme {
     );
     return base.copyWith(
       colorScheme: scheme,
-      // Keep every route on the same solid white page, including routes that
+      // Every route sits on the same warm paper page, including routes that
       // are opened without the workspace backdrop wrapper.
-      scaffoldBackgroundColor: Colors.white,
-      canvasColor: Colors.white,
+      scaffoldBackgroundColor: AppColors.canvas,
+      canvasColor: AppColors.canvas,
       splashColor: primary.withOpacity(.08),
       highlightColor: primary.withOpacity(.04),
       visualDensity: VisualDensity.adaptivePlatformDensity,
@@ -97,7 +97,7 @@ class AppTheme {
             bodySmall: AppTypography.caption,
             labelLarge: AppTypography.label,
           ),
-      iconTheme: const IconThemeData(color: Colors.black, size: 22),
+      iconTheme: const IconThemeData(color: textDark, size: 22),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.appBar,
         foregroundColor: textDark,
@@ -122,7 +122,7 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.black,
+          backgroundColor: primary,
           foregroundColor: Colors.white,
           padding: AppSpacing.buttonPadding,
           textStyle: AppTypography.button,
@@ -134,7 +134,7 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: Colors.black,
+          backgroundColor: primary,
           foregroundColor: Colors.white,
           disabledBackgroundColor: AppColors.disabled,
           disabledForegroundColor: onColor,
@@ -147,7 +147,7 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: Colors.black,
+          foregroundColor: primary,
           textStyle: const TextStyle(
             fontWeight: FontWeight.w700,
             fontSize: 13.5,
@@ -159,8 +159,8 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.black,
-          side: const BorderSide(color: Colors.black, width: 1.2),
+          foregroundColor: textDark,
+          side: const BorderSide(color: border, width: 1),
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
           textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
           shape: RoundedRectangleBorder(
@@ -196,11 +196,11 @@ class AppTheme {
         hintStyle: const TextStyle(color: muted, fontSize: 13.5),
         labelStyle: const TextStyle(color: muted, fontSize: 13.5),
         floatingLabelStyle: const TextStyle(
-          color: Colors.black,
+          color: primary,
           fontWeight: FontWeight.w700,
         ),
-        prefixIconColor: Colors.black54,
-        suffixIconColor: Colors.black54,
+        prefixIconColor: muted,
+        suffixIconColor: muted,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadii.control),
           borderSide: const BorderSide(color: border),
@@ -255,18 +255,15 @@ class AppTheme {
           (s) => s.contains(WidgetState.selected) ? primary : Colors.white,
         ),
         checkColor: const WidgetStatePropertyAll(Colors.white),
-        side: const BorderSide(color: Color(0xFFD0D0D0), width: 1.5),
+        side: const BorderSide(color: border, width: 1.4),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
       ),
+      // Emerald track, white knob — the one saturated control on a page.
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected)
-              ? primary
-              : const Color(0xFFB5B5B5),
-        ),
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
         trackColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.selected)
-              ? primary.withOpacity(.28)
+              ? primary
               : AppColors.progressTrack,
         ),
       ),
@@ -285,9 +282,9 @@ class AppTheme {
       ),
       dividerTheme: const DividerThemeData(color: border, space: 24),
       tabBarTheme: const TabBarThemeData(
-        labelColor: Colors.black,
+        labelColor: textDark,
         unselectedLabelColor: muted,
-        indicatorColor: Colors.black,
+        indicatorColor: primary,
         dividerColor: Colors.transparent,
         labelStyle: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
       ),
@@ -343,17 +340,20 @@ class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: surface,
-        indicatorColor: Colors.black,
+        indicatorColor: primary,
         elevation: 0,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (s) => TextStyle(
             fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: Colors.black,
+            fontWeight: FontWeight.w600,
+            color: s.contains(WidgetState.selected) ? primary : muted,
           ),
         ),
         iconTheme: WidgetStateProperty.resolveWith(
-          (s) => IconThemeData(size: 23, color: Colors.black),
+          (s) => IconThemeData(
+            size: 23,
+            color: s.contains(WidgetState.selected) ? primary : muted,
+          ),
         ),
       ),
     );

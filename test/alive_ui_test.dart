@@ -10,6 +10,7 @@ import 'package:tutors_desk/screens/signin_screen.dart';
 import 'package:tutors_desk/screens/teacher_home_screen.dart';
 import 'package:tutors_desk/services/app_settings.dart';
 import 'package:tutors_desk/theme/app_theme.dart';
+import 'package:tutors_desk/theme/design_tokens.dart';
 import 'package:tutors_desk/widgets/alive_background.dart';
 import 'package:tutors_desk/widgets/alive_tab_stack.dart';
 import 'package:tutors_desk/widgets/app_loader.dart';
@@ -17,7 +18,7 @@ import 'package:tutors_desk/widgets/animations.dart';
 import 'package:tutors_desk/widgets/app_icon.dart';
 import 'package:tutors_desk/widgets/boot_sequence.dart';
 import 'package:tutors_desk/widgets/motion_policy.dart';
-import 'package:tutors_desk/widgets/reference_ui.dart';
+import 'package:tutors_desk/widgets/td_ui.dart';
 import 'package:tutors_desk/widgets/workflow_progress.dart';
 
 Widget host(Widget child, {bool systemReduce = false}) => MaterialApp(
@@ -164,51 +165,60 @@ void main() {
     expect(calls, 1);
   });
 
-  testWidgets('teacher dashboard renders above its bottom navigation', (
-    tester,
-  ) async {
-    await tester.pumpWidget(MaterialApp(home: const TeacherHomeScreen()));
+  testWidgets('home tab leads with the two quick actions', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: TeacherHomeScreen())),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final dashboardException = tester.takeException();
+    final homeException = tester.takeException();
     expect(
-      dashboardException,
+      homeException,
       isNull,
-      reason: 'dashboard build failed: $dashboardException',
+      reason: 'home build failed: $homeException',
     );
-    expect(find.text("Tutor's Desk"), findsOneWidget);
-    expect(find.text('CREATE PAPER'), findsOneWidget);
-    expect(find.text('Assistant'), findsOneWidget);
-    expect(find.text('My Papers'), findsOneWidget);
-    expect(find.byType(ReferenceBottomBar), findsOneWidget);
+    expect(find.text('Quick Actions'), findsOneWidget);
+    expect(find.text('New Paper'), findsOneWidget);
+    expect(find.text('Scan OMR'), findsOneWidget);
+    expect(find.text('Recent'), findsOneWidget);
+    // The duplicate tiles and the BUY PLANS block are gone for good.
+    expect(find.text('BUY PLANS'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  test('dashboard content is given finite horizontal constraints', () {
-    final home = File(
-      'lib/screens/teacher_home_screen.dart',
-    ).readAsStringSync();
-    final navigation = File('lib/widgets/reference_ui.dart').readAsStringSync();
+  testWidgets('the tab bar always reads Home Papers Results More', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          bottomNavigationBar: TdBottomBar(index: 2, onTap: (_) {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final label in const ['Home', 'Papers', 'Results', 'More']) {
+      expect(find.text(label), findsOneWidget);
+    }
+  });
 
-    expect(
-      home,
-      matches(
-        RegExp(
-          r'Widget _referenceDashboard\(\) => SizedBox\(\s*'
-          r'width: double\.infinity,\s*child: Center',
-        ),
-      ),
-    );
-    expect(
-      navigation,
-      matches(
-        RegExp(
-          r'Widget build\(BuildContext context\) => SizedBox\(\s*'
-          r'width: double\.infinity,\s*height: 106,\s*child: Align',
-        ),
-      ),
-    );
+  test('one shell, four labels, Phosphor icons only', () {
+    final shell = File('lib/screens/workspace_shell.dart').readAsStringSync();
+    final kit = File('lib/widgets/td_ui.dart').readAsStringSync();
+
+    // A bottom bar on a phone, a slim rail on Windows — same four doors.
+    expect(shell.contains('TdBottomBar'), isTrue);
+    expect(shell.contains('TdSideRail'), isTrue);
+    expect(shell.contains('width >= 900'), isTrue);
+
+    for (final label in const ["'Home'", "'Papers'", "'Results'", "'More'"]) {
+      expect(kit.contains(label), isTrue);
+    }
+    // The active tab is the filled Phosphor glyph, and no Material icon
+    // sneaks into the kit.
+    expect(kit.contains('PhosphorIconsFill.'), isTrue);
+    expect(RegExp(r'[^a-zA-Z]Icons\.').hasMatch(kit), isFalse);
   });
 
   testWidgets('startup screen uses a white black and grey palette', (
@@ -226,18 +236,18 @@ void main() {
     await tester.pump();
 
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).last);
-    expect(scaffold.backgroundColor, Colors.white);
+    expect(scaffold.backgroundColor, AppColors.canvas);
     expect(find.byType(AppLoader), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('Tutor’s Desk')).style?.color,
-      Colors.black,
+      AppColors.text,
     );
     expect(
       tester
           .widget<Text>(find.text('Getting your workspace ready…'))
           .style
           ?.color,
-      Colors.grey,
+      AppColors.muted,
     );
     pending.complete();
   });

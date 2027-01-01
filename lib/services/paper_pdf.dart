@@ -1988,6 +1988,7 @@ class PaperPdf {
     String? subjectCode,
     String? setCode,
     String? paperId,
+    bool includeQr = true,
   }) async {
     await _loadFonts();
     final geo = OMrGeometry(total.clamp(1, 100).toInt());
@@ -2121,8 +2122,15 @@ class PaperPdf {
       canvas,
       Offset(OMrGeometry.margin, OMrGeometry.titleTop),
     );
+    // Settings → Language prints the sheet's instruction line in English or
+    // Bangla. The band's height is fixed, so the geometry never moves.
+    final instruction = AppSettings.sheetLanguage.value == 'en'
+        ? 'Do not write or mark outside the given spaces. Fill each bubble '
+            'fully with a black ball-point pen.'
+        : 'নির্ধারিত স্থান ব্যতীত কোনো দাগ বা লেখা করা যাবে না। কালো বল-পয়েন্ট '
+            'কলমে বৃত্ত ভরাট করো।';
     final subtitle = makePainter(
-      'নির্ধারিত স্থান ব্যতীত কোনো দাগ বা লেখা করা যাবে না। কালো বল-পয়েন্ট কলমে বৃত্ত ভরাট করো।',
+      instruction,
       8.2,
       isBold: true,
     )..layout(maxWidth: headerW);
@@ -2142,7 +2150,10 @@ class PaperPdf {
     final qrPayload = (paperId == null || paperId.isEmpty)
         ? OmQrPayload.forTitle(titleText, total: geo.total, setIndex: qrSet)
         : OmQrPayload.forPaper(paperId, total: geo.total, setIndex: qrSet);
-    final qrMatrix = OmQrMatrix.encode(qrPayload.text);
+    // The Blank OMR Sheet screen lets a teacher print a plain sheet with no
+    // code at all; everything else about the header band stays put so the
+    // grid keeps the exact coordinates the scanner samples.
+    final qrMatrix = includeQr ? OmQrMatrix.encode(qrPayload.text) : null;
     if (qrMatrix != null) {
       final module = OmQrLayout.size / qrMatrix.size;
       final qrInk = Paint()..color = const Color(0xFF000000);
@@ -2372,6 +2383,7 @@ class PaperPdf {
     String? setCode,
     String? paperId,
     int copies = 1,
+    bool includeQr = true,
   }) async {
     final page = (await renderOmrSheetPages(
       title: title,
@@ -2379,6 +2391,7 @@ class PaperPdf {
       subjectCode: subjectCode,
       setCode: setCode,
       paperId: paperId,
+      includeQr: includeQr,
     ))
         .first;
     final doc = pw.Document();
@@ -2403,6 +2416,42 @@ class PaperPdf {
     } catch (_) {
       await Printing.sharePdf(bytes: bytes, filename: 'omr_sheet.pdf');
     }
+  }
+
+  /// Shares one blank OMR sheet as a PDF, without opening the print dialog —
+  /// the Share half of the Blank OMR Sheet screen.
+  static Future<void> shareOmrSheet({
+    required String title,
+    required int total,
+    String? subjectCode,
+    String? setCode,
+    String? paperId,
+    bool includeQr = true,
+    String fileName = 'omr_sheet.pdf',
+  }) async {
+    final page = (await renderOmrSheetPages(
+      title: title,
+      total: total,
+      subjectCode: subjectCode,
+      setCode: setCode,
+      paperId: paperId,
+      includeQr: includeQr,
+    ))
+        .first;
+    final doc = pw.Document();
+    doc.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: pw.EdgeInsets.zero,
+        build: (_) => pw.Image(
+          pw.MemoryImage(page),
+          width: PdfPageFormat.a4.width,
+          height: PdfPageFormat.a4.height,
+          fit: pw.BoxFit.fill,
+        ),
+      ),
+    );
+    await Printing.sharePdf(bytes: await doc.save(), filename: fileName);
   }
 
   /// Prints a printable scorecard (মার্কশিট) for one scanned OMR sheet.

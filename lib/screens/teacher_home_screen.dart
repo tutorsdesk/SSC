@@ -1,36 +1,47 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../controllers/paper_controller.dart';
 import '../models/paper_draft.dart';
-import '../theme/design_tokens.dart';
-import '../widgets/app_icon.dart';
-import '../widgets/app_logo.dart';
-import '../services/app_style.dart';
-import '../widgets/reference_ui.dart';
+import '../models/subscription_entitlement.dart';
 import '../navigation/app_routes.dart';
+import '../services/app_settings.dart';
+import '../services/app_style.dart';
 import '../services/auth_service.dart';
 import '../services/paper_library.dart';
 import '../services/promotion_service.dart';
 import '../services/subscription_guard.dart';
-import '../models/subscription_entitlement.dart';
 import '../services/subscription_state.dart';
-import '../theme/app_theme.dart';
-import 'ai_tools_screen.dart';
+import '../theme/design_tokens.dart';
+import '../widgets/td_ui.dart';
 import 'omr_scanner_screen.dart';
-import 'omr_analytics_screen.dart';
-import 'profile_screen.dart';
-import 'subscription_screen.dart';
 import 'papers_library_screen.dart';
-import 'paper_editor_screen.dart';
+import 'profile_screen.dart';
 
-/// Reference-style teacher dashboard. Product workflows remain real screens;
-/// the dashboard only changes the presentation and entry points.
+/// The Home tab.
+///
+/// One greeting, two actions, three recent papers. Everything a teacher might
+/// build later lives one tap away in Papers or More — this page is only for
+/// starting the next class.
 class TeacherHomeScreen extends StatefulWidget {
-  const TeacherHomeScreen({super.key});
+  /// The four-tab shell hosts this screen and draws its own chrome; when the
+  /// screen is pushed on its own it keeps a back-less page scaffold.
+  final bool embedded;
+
+  /// Lets Home hand the teacher to another tab (Papers) instead of opening a
+  /// second copy of the library.
+  final ValueChanged<int>? onNavigate;
+
+  const TeacherHomeScreen({
+    super.key,
+    this.embedded = false,
+    this.onNavigate,
+  });
+
   @override
   State<TeacherHomeScreen> createState() => _TeacherHomeScreenState();
 }
@@ -43,6 +54,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
   PromotionFeed promotions = const PromotionFeed();
   bool loading = true;
   String? error;
+
   @override
   void initState() {
     super.initState();
@@ -119,10 +131,12 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
       libraryFailed = true;
     }
     PromotionFeed feed = const PromotionFeed();
-    try {
-      feed = await PromotionService.load();
-    } catch (_) {
-      // Promotions are optional network content; they must never hide papers.
+    if (!AppSettings.offlineMode.value) {
+      try {
+        feed = await PromotionService.load();
+      } catch (_) {
+        // Promotions are optional network content; never hide papers for them.
+      }
     }
     if (mounted && generation == loadGeneration) {
       setState(() {
@@ -166,7 +180,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
             children: [
               if (ad.imageUrl.startsWith('https://')) ...[
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   child: Image.network(
                     ad.imageUrl,
                     width: double.infinity,
@@ -174,7 +188,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                     cacheWidth: 1080,
                     errorBuilder: (_, __, ___) => const SizedBox(
                       height: 120,
-                      child: Center(child: AppIcon(PhosphorIcons.imageBroken)),
+                      child: Center(
+                        child: TdIcon(
+                          PhosphorIconsRegular.image,
+                          size: 26,
+                          color: AppColors.muted,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -195,8 +215,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
           FilledButton(
             onPressed: () {
               Navigator.pop(dialogContext);
-              if (ad.buttonUrl == '/plans' && mounted)
+              if (ad.buttonUrl == '/plans' && mounted) {
                 Navigator.pushNamed(context, AppRoutes.plans);
+              }
             },
             child: Text(ad.buttonText),
           ),
@@ -211,128 +232,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
       AppRoutes.createPaper,
       arguments: quick ? const CreatePaperArgs(quickStart: true) : null,
     );
-    // The editor can move the workspace tint (English is pink); coming back to
-    // the desk restores the accent for the tab the teacher is actually on.
+    // The editor can move the workspace tint; coming back to the desk
+    // restores the accent for the tab the teacher is actually on.
     AppStyle.mood.value = WorkspaceMood.home;
     if (mounted) load();
   }
-
-  Widget? _expiryWarning() {
-    final entitlement = SubscriptionState.instance.entitlement;
-    if (!entitlement.renewalDueSoon()) return null;
-    final days = entitlement.renewalDaysRemaining()!;
-    return ReferenceCard(
-      onTap: () => Navigator.pushNamed(context, AppRoutes.plans),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          const ReferenceIcon(PhosphorIcons.warningCircle, size: 30),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Subscription payment due soon',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  days == 1
-                      ? 'Your plan expires within 1 day. Pay your monthly bill to keep access.'
-                      : 'Your plan expires within $days days. Pay your monthly bill to keep access.',
-                  style: const TextStyle(color: ReferencePalette.mutedInk),
-                ),
-              ],
-            ),
-          ),
-          const ReferenceIcon(PhosphorIcons.caretRight, size: 22),
-        ],
-      ),
-    );
-  }
-
-  Widget _notificationCard(AppNotificationItem item) => ReferenceCard(
-        onTap: item.actionUrl == '/plans'
-            ? () => Navigator.pushNamed(context, AppRoutes.plans)
-            : null,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            const ReferenceIcon(PhosphorIcons.bellRinging, size: 28),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    item.message,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: ReferencePalette.mutedInk),
-                  ),
-                ],
-              ),
-            ),
-            if (item.actionUrl == '/plans')
-              const ReferenceIcon(PhosphorIcons.caretRight, size: 22),
-          ],
-        ),
-      );
-
-  Widget _prizeCard(PromotionPrize prize) => ReferenceCard(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            if (prize.imageUrl.startsWith('https://'))
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.network(
-                  prize.imageUrl,
-                  width: 44,
-                  height: 44,
-                  fit: BoxFit.cover,
-                  cacheWidth: 132,
-                  cacheHeight: 132,
-                  errorBuilder: (_, __, ___) =>
-                      const ReferenceIcon(PhosphorIcons.trophy, size: 32),
-                ),
-              )
-            else
-              const ReferenceIcon(PhosphorIcons.trophy, size: 32),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    prize.title,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  if ([
-                    prize.valueText,
-                    prize.description,
-                  ].any((text) => text.trim().isNotEmpty))
-                    Text(
-                      [
-                        prize.valueText,
-                        prize.description,
-                      ].where((text) => text.trim().isNotEmpty).join(' · '),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: ReferencePalette.mutedInk),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
 
   Future<void> _openScreen(Widget screen) async {
     await Navigator.push<void>(
@@ -342,485 +246,305 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
     if (mounted) load();
   }
 
-  Future<void> _openSettings() async {
-    await Navigator.pushNamed(context, AppRoutes.settings);
-    if (mounted) load();
-  }
-
   Future<void> _openPremium(Widget screen, PremiumFeature feature) async {
     if (!mounted) return;
     if (await SubscriptionGuard.require(context, feature)) {
+      if (!mounted) return;
       await _openScreen(screen);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final desktop = MediaQuery.sizeOf(context).width >= 900;
-    return Scaffold(
-      backgroundColor: ReferencePalette.background,
-      body: SafeArea(child: desktop ? _desktopHome() : home()),
-      bottomNavigationBar:
-          desktop ? null : ReferenceBottomBar(onSettings: _openSettings),
-    );
+  void _openPapers() {
+    final navigate = widget.onNavigate;
+    if (navigate != null) {
+      navigate(1);
+      return;
+    }
+    _openScreen(const PapersLibraryScreen());
   }
 
-  Widget _desktopHome() => Row(
-        children: [
-          Container(
-            width: 232,
-            decoration: const BoxDecoration(
-              color: ReferencePalette.surface,
-              border: Border(right: BorderSide(color: Color(0xFFE1E0DC))),
+  @override
+  Widget build(BuildContext context) {
+    final body = RefreshIndicator(
+      color: AppColors.emerald,
+      backgroundColor: AppColors.surface,
+      onRefresh: _refreshByUser,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 760;
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              wide ? 28 : AppSpacing.gutter,
+              wide ? 24 : 8,
+              wide ? 28 : AppSpacing.gutter,
+              28,
             ),
-            padding: const EdgeInsets.fromLTRB(18, 24, 18, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _referenceBrand(),
-                const SizedBox(height: 44),
-                _desktopNavItem(PhosphorIcons.house, 'Overview',
-                    selected: true),
-                _desktopNavItem(
-                  PhosphorIcons.filePlus,
-                  'Create paper',
-                  onTap: () => create(),
-                ),
-                _desktopNavItem(
-                  PhosphorIcons.bookmarkSimple,
-                  'My papers',
-                  onTap: () => _openScreen(const PapersLibraryScreen()),
-                ),
-                _desktopNavItem(
-                  PhosphorIcons.notePencil,
-                  'Editor',
-                  onTap: () => _openPremium(
-                    const PaperEditorListScreen(),
-                    PremiumFeature.paperEditor,
-                  ),
-                ),
-                _desktopNavItem(
-                  PhosphorIcons.magicWand,
-                  'AI assistant',
-                  onTap: () => _openPremium(
-                    const AiToolsScreen(),
-                    PremiumFeature.aiAssistant,
-                  ),
-                ),
-                _desktopNavItem(
-                  PhosphorIcons.scan,
-                  'OMR scanner',
-                  onTap: () => _openPremium(
-                    const OMrScannerScreen(autoScan: true),
-                    PremiumFeature.omrScanner,
-                  ),
-                ),
-                const Spacer(),
-                _desktopNavItem(
-                  PhosphorIcons.wallet,
-                  'Plans',
-                  onTap: () => _openScreen(const SubscriptionScreen()),
-                ),
-                _desktopNavItem(
-                  PhosphorIcons.gear,
-                  'Settings',
-                  onTap: _openSettings,
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Column(
-              children: [
-                Container(
-                  height: 82,
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
-                  decoration: const BoxDecoration(
-                    color: ReferencePalette.surface,
-                    border:
-                        Border(bottom: BorderSide(color: Color(0xFFE1E0DC))),
-                  ),
-                  child: Row(
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 860),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'TEACHER WORKSPACE',
-                            style: TextStyle(
-                              fontSize: 10,
-                              letterSpacing: 1.5,
-                              color: ReferencePalette.mutedInk,
-                            ),
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'Overview',
-                            style: TextStyle(
-                              fontSize: 23,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const Spacer(),
-                      _referenceHeader(),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: _refreshByUser,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(32),
-                      children: [
-                        Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 1080),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Ready for your next class?',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium
-                                      ?.copyWith(fontWeight: FontWeight.w700),
+                      _greeting(),
+                      const SizedBox(height: 22),
+                      const TdSectionHeading('Quick Actions'),
+                      _quickActions(wide),
+                      if (_expiryWarning() case final warning?) ...[
+                        const SizedBox(height: 12),
+                        warning,
+                      ],
+                      if (error != null) ...[
+                        const SizedBox(height: 12),
+                        TdCard(
+                          onTap: load,
+                          child: Row(
+                            children: [
+                              const TdIcon(
+                                PhosphorIconsRegular.warningCircle,
+                                size: 18,
+                                color: AppColors.amberInk,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  error!,
+                                  style: const TextStyle(
+                                    fontSize: 12.6,
+                                    color: AppColors.text,
+                                  ),
                                 ),
-                                const SizedBox(height: 8),
-                                const Text(
-                                  'Create, review and manage every paper from one focused desk.',
-                                  style: TextStyle(
-                                      color: ReferencePalette.mutedInk),
-                                ),
-                                const SizedBox(height: 28),
-                                _desktopDashboard(),
-                                if (_expiryWarning() case final warning?) ...[
-                                  const SizedBox(height: 18),
-                                  warning,
-                                ],
-                                if (error != null) ...[
-                                  const SizedBox(height: 18),
-                                  ReferenceCard(
-                                      onTap: load, child: Text(error!)),
-                                ],
-                              ],
-                            ),
+                              ),
+                              const TdIcon(
+                                PhosphorIconsRegular.arrowClockwise,
+                                size: 16,
+                                color: AppColors.muted,
+                              ),
+                            ],
                           ),
                         ),
                       ],
-                    ),
+                      const SizedBox(height: 24),
+                      TdSectionHeading(
+                        'Recent',
+                        trailing: InkWell(
+                          onTap: _openPapers,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 2,
+                            ),
+                            child: Text(
+                              'See all',
+                              style: TextStyle(
+                                fontSize: 12.4,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.emerald,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      _recentList(),
+                      ..._promotionBlocks(),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
-        ],
-      );
-
-  Widget _desktopNavItem(
-    IconData icon,
-    String label, {
-    bool selected = false,
-    VoidCallback? onTap,
-  }) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Material(
-          color: selected ? const Color(0xFF111111) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-              child: Row(
-                children: [
-                  AppIcon(
-                    icon,
-                    size: 19,
-                    color: selected ? Colors.white : ReferencePalette.ink,
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: selected ? Colors.white : ReferencePalette.ink,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ],
               ),
-            ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (widget.embedded) return body;
+    return Scaffold(
+      backgroundColor: AppColors.canvas,
+      body: SafeArea(child: body),
+    );
+  }
+
+  // ── header ────────────────────────────────────────────────────────
+
+  Widget _greeting() {
+    final name = AuthService.displayName.trim();
+    final hour = DateTime.now().hour;
+    final salutation = hour < 12
+        ? 'Good morning'
+        : (hour < 17 ? 'Good afternoon' : 'Good evening');
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                salutation,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.muted,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                name.isEmpty ? 'Teacher' : name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.display,
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 9,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(AppRadii.pill),
+                  border: Border.all(color: AppColors.hairline),
+                ),
+                child: const Text(
+                  "Tutor's Desk",
+                  style: TextStyle(
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-      );
+        const SizedBox(width: 8),
+        if (promotions.notifications.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(right: 2),
+            child: TdIconButton(
+              icon: PhosphorIconsRegular.bellRinging,
+              tooltip: 'Notifications',
+              onTap: _showNotifications,
+            ),
+          ),
+        TdAvatar(
+          size: 42,
+          initials: _initials(name),
+          onTap: () => _openScreen(const ProfileScreen()),
+        ),
+      ],
+    );
+  }
 
-  Widget _desktopDashboard() {
-    final actions = <Widget>[
-      ReferenceActionCard(
-        icon: PhosphorIcons.filePlus,
-        label: 'CREATE PAPER',
+  String _initials(String name) {
+    final parts = name
+        .split(RegExp(r'\s+'))
+        .where((part) => part.trim().isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1))
+        .toUpperCase();
+  }
+
+  // ── quick actions ─────────────────────────────────────────────────
+
+  Widget _quickActions(bool wide) {
+    final cards = [
+      _heroCard(
+        title: 'New Paper',
+        detail: 'Create exam or test',
+        icon: PhosphorIconsRegular.filePlus,
+        filled: true,
         onTap: () => create(),
       ),
-      ReferenceActionCard(
-        icon: PhosphorIcons.magicWand,
-        label: 'AI Assistant',
-        locked: !SubscriptionState.instance.canUse(PremiumFeature.aiAssistant),
-        onTap: () => _openPremium(
-          const AiToolsScreen(),
-          PremiumFeature.aiAssistant,
-        ),
-      ),
-      ReferenceActionCard(
-        icon: PhosphorIcons.bookmarkSimple,
-        label: 'My Papers',
-        onTap: () => _openScreen(const PapersLibraryScreen()),
-      ),
-      ReferenceActionCard(
-        icon: PhosphorIcons.clock,
-        label: 'Recents',
-        onTap: _showRecents,
-      ),
-      ReferenceActionCard(
-        icon: PhosphorIcons.chartBar,
-        label: 'Statistics',
-        locked: !SubscriptionState.instance.canUse(PremiumFeature.omrScanner),
-        onTap: () => _openPremium(
-          const OMrAnalyticsScreen(),
-          PremiumFeature.omrScanner,
-        ),
-      ),
-      ReferenceActionCard(
-        icon: PhosphorIcons.scan,
-        label: 'OMR Scanner',
-        locked: !SubscriptionState.instance.canUse(PremiumFeature.omrScanner),
+      _heroCard(
+        title: 'Scan OMR',
+        detail: 'Instant grading',
+        icon: PhosphorIconsRegular.scan,
+        filled: false,
         onTap: () => _openPremium(
           const OMrScannerScreen(autoScan: true),
           PremiumFeature.omrScanner,
         ),
       ),
     ];
-    return LayoutBuilder(
-      builder: (context, constraints) => GridView.count(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        crossAxisCount: constraints.maxWidth >= 960 ? 3 : 2,
-        childAspectRatio: 1.65,
-        mainAxisSpacing: 14,
-        crossAxisSpacing: 14,
-        children: actions,
-      ),
+    if (wide) {
+      return Row(
+        children: [
+          Expanded(child: cards[0]),
+          const SizedBox(width: 14),
+          Expanded(child: cards[1]),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: cards[0]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[1]),
+      ],
     );
   }
 
-  Widget home() => Column(
-        children: [
-          SizedBox(
-            width: double.infinity,
-            child: Container(
-              height: 138,
-              color: ReferencePalette.surface,
-              padding: const EdgeInsets.fromLTRB(18, 18, 20, 22),
-              child: Stack(
-                children: [
-                  Align(alignment: Alignment.topLeft, child: _referenceBrand()),
-                  Align(
-                      alignment: Alignment.topRight, child: _referenceHeader()),
-                ],
+  Widget _heroCard({
+    required String title,
+    required String detail,
+    required IconData icon,
+    required bool filled,
+    required VoidCallback onTap,
+  }) {
+    final foreground = filled ? Colors.white : AppColors.emerald;
+    return SizedBox(
+      height: 108,
+      child: Material(
+        color: filled ? AppColors.emerald : AppColors.mint,
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppRadii.card),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              border: Border.all(
+                color: filled ? AppColors.emerald : AppColors.mintBorder,
               ),
             ),
-          ),
-          Expanded(
-            child: RefreshIndicator(
-              color: ReferencePalette.ink,
-              backgroundColor: ReferencePalette.surface,
-              onRefresh: _refreshByUser,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
-                children: [
-                  _referenceDashboard(),
-                  if (_expiryWarning() case final warning?) ...[
-                    const SizedBox(height: 12),
-                    warning,
-                  ],
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 360),
-                        child: SizedBox(
-                          height: 108,
-                          child: ReferenceActionCard(
-                            icon: PhosphorIcons.wallet,
-                            label: 'BUY PLANS',
-                            onTap: () =>
-                                _openScreen(const SubscriptionScreen()),
-                          ),
-                        ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                TdIcon(icon, size: 22, color: foreground),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: foreground,
                       ),
                     ),
-                  ),
-                  if (promotions.notifications.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    for (final item in promotions.notifications.take(3))
-                      _notificationCard(item),
-                  ],
-                  if (promotions.prizes.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    _prizeCard(promotions.prizes.first),
-                  ],
-                  if (error != null) ...[
-                    const SizedBox(height: 12),
-                    ReferenceCard(
-                      onTap: load,
-                      child: Row(
-                        children: [
-                          const ReferenceIcon(
-                            PhosphorIcons.warningCircle,
-                            size: 28,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(child: Text(error!)),
-                          const ReferenceIcon(
-                            PhosphorIcons.arrowClockwise,
-                            size: 22,
-                          ),
-                        ],
+                    const SizedBox(height: 2),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.6,
+                        color: filled
+                            ? Colors.white.withOpacity(.82)
+                            : AppColors.emeraldMid,
                       ),
                     ),
                   ],
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-
-  Future<void> _showRecents() async {
-    final saved = recent.take(8).toList(growable: false);
-    final draft = draftTitle?.trim();
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (sheetContext) => Scaffold(
-          backgroundColor: ReferencePalette.surface,
-          appBar: AppBar(title: const Text('Recents')),
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-              child: ListView(
-                children: [
-                  if (draft != null && draft.isNotEmpty) ...[
-                    ReferenceCard(
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        create();
-                      },
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          const ReferenceIcon(
-                            PhosphorIcons.pencilSimple,
-                            size: 28,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Unsaved paper',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                                Text(
-                                  draft,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: ReferencePalette.mutedInk,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const ReferenceIcon(PhosphorIcons.caretRight,
-                              size: 20),
-                        ],
-                      ),
-                    ),
-                    if (saved.isNotEmpty) const SizedBox(height: 10),
-                  ],
-                  if (saved.isEmpty && (draft == null || draft.isEmpty))
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 28),
-                      child: Center(
-                        child: Text(
-                          'No saved or unsaved papers yet',
-                          style: TextStyle(color: ReferencePalette.mutedInk),
-                        ),
-                      ),
-                    )
-                  else
-                    ...saved.map(
-                      (entry) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: ReferenceCard(
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            _openScreen(const PapersLibraryScreen());
-                          },
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            children: [
-                              const ReferenceIcon(
-                                PhosphorIcons.fileText,
-                                size: 28,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      entry.title.isEmpty
-                                          ? 'Untitled paper'
-                                          : entry.title,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${entry.subject.isEmpty ? entry.kindLabel : entry.subject} · ${_recentDate(entry.createdAt)}',
-                                      style: const TextStyle(
-                                        color: ReferencePalette.mutedInk,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const ReferenceIcon(
-                                PhosphorIcons.caretRight,
-                                size: 20,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -828,15 +552,273 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
     );
   }
 
-  String _recentDate(DateTime date) {
+  // ── recent ────────────────────────────────────────────────────────
+
+  Widget _recentList() {
+    if (loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 22),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.2,
+              color: AppColors.emerald,
+            ),
+          ),
+        ),
+      );
+    }
+    final tiles = <Widget>[];
+    final draft = draftTitle?.trim();
+    if (draft != null && draft.isNotEmpty) {
+      tiles.add(
+        _recentCard(
+          title: draft,
+          meta: 'Unsaved paper · tap to continue',
+          pill: 'Draft',
+          onTap: () => create(),
+        ),
+      );
+    }
+    for (final entry in recent.take(3)) {
+      tiles.add(
+        _recentCard(
+          title: entry.title.trim().isEmpty ? 'Untitled paper' : entry.title,
+          meta: '${_shortDate(entry.createdAt)} · ${entry.kindLabel}',
+          pill: entry.subject.trim().isEmpty ? null : entry.subject.trim(),
+          onTap: _openPapers,
+        ),
+      );
+    }
+    if (tiles.isEmpty) {
+      return TdEmptyState(
+        icon: PhosphorIconsRegular.files,
+        title: 'No papers yet',
+        message: 'A paper you create or import shows up here, ready for the '
+            'next class.',
+        action: SizedBox(
+          width: 160,
+          child: TdPrimaryButton(
+            label: 'Create paper',
+            onPressed: () => create(),
+          ),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        for (final tile in tiles)
+          Padding(padding: const EdgeInsets.only(bottom: 10), child: tile),
+      ],
+    );
+  }
+
+  Widget _recentCard({
+    required String title,
+    required String meta,
+    required VoidCallback onTap,
+    String? pill,
+  }) {
+    return TdCard(
+      onTap: onTap,
+      padding: const EdgeInsets.fromLTRB(14, 13, 12, 13),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.cardTitle,
+                      ),
+                    ),
+                    if (pill != null) ...[
+                      const SizedBox(width: 8),
+                      TdInlinePill(pill),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.6,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const TdIcon(
+            PhosphorIconsRegular.caretRight,
+            size: 16,
+            color: AppColors.muted,
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _shortDate(DateTime date) {
     final d = date.toLocal();
-    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+    return '${d.day.toString().padLeft(2, '0')}/'
+        '${d.month.toString().padLeft(2, '0')}/${d.year}';
+  }
+
+  // ── quiet extras ──────────────────────────────────────────────────
+
+  Widget? _expiryWarning() {
+    final entitlement = SubscriptionState.instance.entitlement;
+    if (!entitlement.renewalDueSoon()) return null;
+    final days = entitlement.renewalDaysRemaining() ?? 0;
+    return TdAmberBanner(
+      icon: PhosphorIconsRegular.warningCircle,
+      text: days == 1
+          ? 'Your plan expires within 1 day. Pay the monthly bill to keep '
+              'access.'
+          : 'Your plan expires within $days days. Pay the monthly bill to '
+              'keep access.',
+      onTap: () => Navigator.pushNamed(context, AppRoutes.plans),
+    );
+  }
+
+  List<Widget> _promotionBlocks() {
+    final blocks = <Widget>[];
+    for (final item in promotions.notifications.take(3)) {
+      blocks.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: TdCard(
+            onTap: item.actionUrl == '/plans'
+                ? () => Navigator.pushNamed(context, AppRoutes.plans)
+                : null,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                const TdIcon(
+                  PhosphorIconsRegular.bellRinging,
+                  size: 17,
+                  color: AppColors.emerald,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.text,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        item.message,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.8,
+                          height: 1.4,
+                          color: AppColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (promotions.prizes.isNotEmpty) {
+      final prize = promotions.prizes.first;
+      blocks.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: TdCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                if (prize.imageUrl.startsWith('https://'))
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      prize.imageUrl,
+                      width: 40,
+                      height: 40,
+                      fit: BoxFit.cover,
+                      cacheWidth: 120,
+                      cacheHeight: 120,
+                      errorBuilder: (_, __, ___) => const TdIcon(
+                        PhosphorIconsRegular.trophy,
+                        size: 20,
+                        color: AppColors.emerald,
+                      ),
+                    ),
+                  )
+                else
+                  const TdIcon(
+                    PhosphorIconsRegular.trophy,
+                    size: 20,
+                    color: AppColors.emerald,
+                  ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        prize.title,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.text,
+                        ),
+                      ),
+                      if ([prize.valueText, prize.description]
+                          .any((text) => text.trim().isNotEmpty))
+                        Text(
+                          [prize.valueText, prize.description]
+                              .where((text) => text.trim().isNotEmpty)
+                              .join(' · '),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.8,
+                            height: 1.4,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return blocks;
   }
 
   void _showNotifications() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: ReferencePalette.surface,
+      backgroundColor: AppColors.surface,
       showDragHandle: true,
       builder: (_) => SafeArea(
         child: ListView(
@@ -845,246 +827,28 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
           children: [
             const Text(
               'Notifications',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
             ),
             const SizedBox(height: 10),
             if (promotions.notifications.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
-                child: Column(
-                  children: [
-                    ReferenceIcon(PhosphorIcons.bellRinging, size: 34),
-                    SizedBox(height: 10),
-                    Text(
-                      'No new notifications',
-                      style: TextStyle(color: ReferencePalette.mutedInk),
-                    ),
-                  ],
+                child: Center(
+                  child: Text(
+                    'No new notifications',
+                    style: TextStyle(color: AppColors.muted),
+                  ),
                 ),
               )
             else
-              for (final item in promotions.notifications.take(5))
-                _notificationCard(item),
+              ..._promotionBlocks(),
           ],
         ),
       ),
     );
   }
-
-  Widget _referenceBrand() => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const AppLogo(size: 42),
-          const SizedBox(width: 10),
-          const Text(
-            "Tutor's Desk",
-            style: TextStyle(
-              color: ReferencePalette.ink,
-              fontFamily: 'Bartino Outline',
-              fontSize: 23,
-              fontWeight: FontWeight.w700,
-              letterSpacing: .1,
-            ),
-          ),
-        ],
-      );
-
-  Widget _referenceHeader() => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: _showNotifications,
-            icon: const ReferenceIcon(PhosphorIcons.bellRinging, size: 27),
-          ),
-          const SizedBox(width: 4),
-          InkWell(
-            onTap: () => _openScreen(const ProfileScreen()),
-            borderRadius: BorderRadius.circular(32),
-            child: const CircleAvatar(
-              radius: 23,
-              backgroundColor: Color(0xFFD7D6DB),
-              child: ClipOval(
-                child: SizedBox(
-                  width: 42,
-                  height: 42,
-                  child: AppIcon(
-                    PhosphorIcons.user,
-                    size: 34,
-                    color: ReferencePalette.ink,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-
-  Widget _referenceDashboard() => SizedBox(
-        width: double.infinity,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: Column(
-              children: [
-                SizedBox(
-                  height: 180,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: ReferenceActionCard(
-                          large: true,
-                          icon: PhosphorIcons.filePlus,
-                          label: 'CREATE PAPER',
-                          onTap: () => create(),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          children: [
-                            Expanded(
-                              child: ReferenceActionCard(
-                                icon: PhosphorIcons.magicWand,
-                                label: 'Assistant',
-                                locked: !SubscriptionState.instance.canUse(
-                                  PremiumFeature.aiAssistant,
-                                ),
-                                onTap: () => _openPremium(
-                                  const AiToolsScreen(),
-                                  PremiumFeature.aiAssistant,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Expanded(
-                              child: ReferenceActionCard(
-                                icon: PhosphorIcons.bookmarkSimple,
-                                label: 'My Papers',
-                                onTap: () =>
-                                    _openScreen(const PapersLibraryScreen()),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 108,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ReferenceActionCard(
-                          icon: PhosphorIcons.clock,
-                          label: 'Recents',
-                          onTap: _showRecents,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: ReferenceActionCard(
-                          icon: PhosphorIcons.chartBar,
-                          label: 'Statistics',
-                          locked: !SubscriptionState.instance.canUse(
-                            PremiumFeature.omrScanner,
-                          ),
-                          onTap: () => _openPremium(
-                            const OMrAnalyticsScreen(),
-                            PremiumFeature.omrScanner,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 108,
-                  child: ReferenceActionCard(
-                    icon: PhosphorIcons.scan,
-                    label: 'OMR Scanner',
-                    multiline: true,
-                    locked: !SubscriptionState.instance.canUse(
-                      PremiumFeature.omrScanner,
-                    ),
-                    onTap: () => _openPremium(
-                      const OMrScannerScreen(autoScan: true),
-                      PremiumFeature.omrScanner,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 108,
-                  child: ReferenceActionCard(
-                    icon: PhosphorIcons.notePencil,
-                    label: 'Editor',
-                    multiline: true,
-                    locked: !SubscriptionState.instance.canUse(
-                      PremiumFeature.paperEditor,
-                    ),
-                    onTap: () => _openPremium(
-                      const PaperEditorListScreen(),
-                      PremiumFeature.paperEditor,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _presetRow(),
-              ],
-            ),
-          ),
-        ),
-      );
-
-  /// One-tap SSC starting points. They open the builder prefilled with the
-  /// subject and format; the teacher still reviews before generating.
-  Widget _presetRow() => Row(
-        children: [
-          for (final preset in _ssPresets) ...[
-            Expanded(
-              child: SizedBox(
-                height: 108,
-                child: ReferenceActionCard(
-                  icon: PhosphorIcons.filePlus,
-                  label: preset.label,
-                  multiline: true,
-                  onTap: () => _openPreset(preset),
-                ),
-              ),
-            ),
-            if (preset != _ssPresets.last) const SizedBox(width: 12),
-          ],
-        ],
-      );
-
-  Future<void> _openPreset(_SscPreset preset) async {
-    await Navigator.pushNamed(
-      context,
-      AppRoutes.createPaper,
-      arguments: CreatePaperArgs(
-        subjectId: preset.subjectId,
-        format: preset.format,
-      ),
-    );
-    AppStyle.mood.value = WorkspaceMood.home;
-    if (mounted) load();
-  }
 }
-
-class _SscPreset {
-  final String label;
-  final String subjectId;
-  final PaperFormat format;
-  const _SscPreset(this.label, this.subjectId, this.format);
-}
-
-const _ssPresets = <_SscPreset>[
-  _SscPreset('Physics\nModel Test', 'physics', PaperFormat.board),
-  _SscPreset('Chemistry\nMCQ only', 'chemistry', PaperFormat.mcq),
-  _SscPreset('General Math\nModel Test', 'general_math', PaperFormat.board),
-];
