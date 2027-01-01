@@ -2128,7 +2128,7 @@ class PaperPdf {
     subtitle.paint(canvas, Offset(OMrGeometry.margin, OMrGeometry.subtitleTop));
     canvas.drawLine(
       Offset(OMrGeometry.margin, OMrGeometry.ruleY),
-      Offset(OmQrLayout.left - 6 * _k, OMrGeometry.ruleY),
+      Offset(sw - OMrGeometry.margin, OMrGeometry.ruleY),
       Paint()
         ..color = ink
         ..strokeWidth = 1.2 * _k,

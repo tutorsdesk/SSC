@@ -228,8 +228,8 @@ img.Image _sheet({
           im,
           (OmQrLayout.pageRect.left + col * module).round(),
           (OmQrLayout.pageRect.top + row * module).round(),
-          module.ceil(),
-          module.ceil(),
+          module.round(),
+          module.round(),
           20,
         );
       }

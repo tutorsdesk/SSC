@@ -364,7 +364,9 @@ void main() {
         rect.right,
         lessThanOrEqualTo(OMrGeometry.pageW - OMrGeometry.margin),
       );
-      expect(rect.top, greaterThanOrEqualTo(OMrGeometry.margin));
+      // As deep inside the printable area as the corner marks themselves.
+      final markTop = OMrGeometry.markTopLeft(1)[1];
+      expect(rect.top, greaterThanOrEqualTo(markTop));
       expect(rect.width, rect.height);
     });
 

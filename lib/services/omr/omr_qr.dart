@@ -159,29 +159,35 @@ int omrSetIndex(String? setCode) {
 
 /// Where the QR block sits on the sheet, in page pixels.
 ///
-/// The header band — between the title's top edge and the rule under it — is
-/// the only place that is empty in every layout: the question grid starts
-/// below it, the corner marks sit beside it, the identity panels and set box
-/// are far below, and the orientation probes sample the middle of the grid
-/// and the signature space. The block is square and ends exactly on the
-/// rule line.
+/// The top-right is the only area that is empty in every layout: the
+/// question grid starts below it, the title runs down the left, and the
+/// identity panels, set box and signature space are far below. The block
+/// sits just left of the top-right corner mark — clear of the mark itself,
+/// of the title and guideline lines, and of both orientation probes — and
+/// is aligned with the marks' top edge, so it prints as deep inside the
+/// paper margin as the marks already do (24 pt ≈ 8.5 mm).
 class OmQrLayout {
   OmQrLayout._();
 
-  /// Side of the printed block, in page pixels (≈30 pt ≈ 10.7 mm).
-  static const double size = 86;
+  /// Side of the printed block, in page pixels (≈39 pt ≈ 13.7 mm).
+  ///
+  /// 25 modules across make a module 4.3 page px ≈ 0.55 mm — comfortably
+  /// above what a phone camera needs, while still fitting the corner.
+  static const double size = 108;
 
-  /// The block's rectangle: flush with the right content edge, its bottom
-  /// edge on the header rule.
+  /// Gap between the block and the corner mark beside it.
+  static const double _markGap = 8 * OMrGeometry.k;
+
+  /// The block's rectangle: level with the corner marks, left of the
+  /// top-right one.
   static final ui.Rect pageRect = ui.Rect.fromLTWH(
-    OMrGeometry.pageW - OMrGeometry.margin - size,
-    OMrGeometry.titleTop,
+    OMrGeometry.markTopLeft(1)[0] - _markGap - size,
+    OMrGeometry.markTopLeft(1)[1],
     size,
     size,
   );
 
-  /// Left edge of the block — the header rule stops here, so the QR never
-  /// sits on a printed line.
+  /// Left edge of the block — header text stops short of it.
   static double get left => pageRect.left;
 }
 

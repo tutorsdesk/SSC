@@ -102,15 +102,15 @@ void main() {
 
     test('score order is highest first, roll breaking ties', () {
       final out = sortRecords(sheets, OmBatchSort.score, prefill: true);
-      // 7 and the two 5/10 sheets differ only by score, and the two tied
-      // sheets keep their scan order.
-      expect(out.map((r) => r.roll), ['9?', '7', '10', '2']);
+      // The two 5/10 sheets tie on score, so the smaller roll number comes
+      // first — "2" before "10", not lexicographic order.
+      expect(out.map((r) => r.roll), ['9?', '7', '2', '10']);
     });
 
     test('review order puts the most flagged sheet in front', () {
       final out = sortRecords(sheets, OmBatchSort.review, prefill: true);
-      // 7 and the two 5/10 sheets differ only by score, and the two tied
-      // sheets keep their scan order.
+      // The unreadable roll is the worst sheet; the 5/10 pair tie on both
+      // flag weight and score and keep their scan order behind it.
       expect(out.map((r) => r.roll), ['9?', '7', '10', '2']);
     });
 
