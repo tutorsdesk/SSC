@@ -202,7 +202,9 @@ class RupantorPayService {
     if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
     try {
       if (await canLaunchUrl(uri)) {
-        return launchUrl(uri, mode: LaunchMode.externalApplication);
+        // Await inside the try: returning the future unawaited let a launcher
+        // failure escape the catch and reach the caller as an exception.
+        return await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
     } catch (_) {}
     return false;

@@ -52,7 +52,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   RupantorPlan? _plan;
   bool _buying = false;
   Timer? _poll;
-  String? _waitingTrx;
 
   @override
   void initState() {
@@ -156,10 +155,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       );
       return;
     }
-    setState(() {
-      _buying = true;
-      _waitingTrx = null;
-    });
+    setState(() => _buying = true);
     try {
       final payment = await _payments.initiate(plan: plan.plan);
       if (!mounted) return;
@@ -190,7 +186,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
 
   /// Non-dismissible "paying" dialog with an automatic check every 4 s.
   void _showWaiting(String trxId) {
-    _waitingTrx = trxId;
     int attempts = 0;
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(seconds: 4), (_) async {

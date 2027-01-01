@@ -45,56 +45,98 @@ class _OMrAnalyticsScreenState extends State<OMrAnalyticsScreen> {
   }
 
   Future<void> _load() async {
-    final r = await OmrStore.loadHistory();
-    if (!mounted) return;
-    setState(() => _records = r);
+    try {
+      final r = await OmrStore.loadHistory();
+      if (!mounted) return;
+      setState(() {
+        _records = r;
+        _error = null;
+      });
+    } catch (e) {
+      // Without this the screen sat on a spinner for ever: the store can fail
+      // on a corrupt history, and the teacher had no way back.
+      if (!mounted) return;
+      setState(() => _error = '$e');
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('OMR Analytics')),
+        body: SafeArea(child: _body()),
+      );
+
+  Widget _body() {
     final records = _records;
-    return Scaffold(
-      appBar: AppBar(title: const Text('OMR Analytics')),
-      body: SafeArea(
-        child: records == null
-            ? const Center(child: CircularProgressIndicator())
-            : records.isEmpty
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'No scans yet. Grade OMR sheets from the OMR Scanner and their results will appear here.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppTheme.muted),
-                      ),
-                    ),
-                  )
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
-                      children: [
-                        _overview(records),
-                        const SizedBox(height: 12),
-                        _bySubject(records),
-                        const SizedBox(height: 12),
-                        _leaderboard(records),
-                        const SizedBox(height: 12),
-                        _mostMissed(records),
-                      ],
-                    ),
-                  ),
+    final error = _error;
+    if (error != null && records == null) return _failure(error);
+    if (records == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (records.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No scans yet. Grade OMR sheets from the OMR Scanner and their '
+            'results will appear here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.muted),
+          ),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
+        children: [
+          _overview(records),
+          const SizedBox(height: 12),
+          _bySubject(records),
+          const SizedBox(height: 12),
+          _leaderboard(records),
+          const SizedBox(height: 12),
+          _mostMissed(records),
+        ],
       ),
     );
   }
 
+  Widget _failure(String message) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Your scan history could not be read.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textDark,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, color: AppTheme.muted),
+              ),
+              const SizedBox(height: 14),
+              TdGhostButton(label: 'Try again', onPressed: _load),
+            ],
+          ),
+        ),
+      );
+
   // ── overview ────────────────────────────────────────────────────────
 
   Widget _overview(List<OmScanRecord> r) {
-    var scoreSum = 0, pctSum = 0.0, best = 0.0, durSum = 0;
+    var pctSum = 0.0, best = 0.0, durSum = 0;
     for (final x in r) {
-      scoreSum += x.score;
       final pct = x.total == 0 ? 0.0 : x.score * 100.0 / x.total;
       pctSum += pct;
       if (pct > best) best = pct;

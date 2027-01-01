@@ -161,14 +161,22 @@ class OmrStore {
   static String get _lastScanKey => LocalAccountScope.key(_legacyLastScanKey);
   static const _maxHistory = 60;
 
+  /// `prefs.get` instead of `getString`: an older or damaged install can hold
+  /// the wrong type under one of these keys, and `getString` throws a TypeError
+  /// on that — which took out the whole history instead of reading as empty.
+  static String? _string(SharedPreferences prefs, String key) {
+    final value = prefs.get(key);
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
   static Future<String?> _claimLegacy(
     SharedPreferences prefs,
     String scoped,
     String legacy,
   ) async {
-    var raw = prefs.getString(scoped);
-    if (raw != null) return raw;
-    raw = prefs.getString(legacy);
+    final current = _string(prefs, scoped);
+    if (current != null) return current;
+    final raw = _string(prefs, legacy);
     if (raw != null) {
       await prefs.setString(scoped, raw);
       await prefs.remove(legacy);
@@ -177,10 +185,10 @@ class OmrStore {
   }
 
   static Future<List<OmScanRecord>> loadHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = await _claimLegacy(prefs, _historyKey, _legacyHistoryKey);
-    if (raw == null || raw.isEmpty) return const [];
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = await _claimLegacy(prefs, _historyKey, _legacyHistoryKey);
+      if (raw == null || raw.isEmpty) return const [];
       final decoded = json.decode(raw);
       if (decoded is! List) return const [];
       final records = <OmScanRecord>[];

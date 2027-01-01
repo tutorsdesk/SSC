@@ -1864,7 +1864,6 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       at++;
       current = queue[at];
     }
-    return filed;
   }
 
   /// The flagged sheets of the sitting, in class-list order: the queue the

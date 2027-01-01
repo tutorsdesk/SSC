@@ -2849,7 +2849,6 @@ class PaperPdf {
         drawHeaderRow();
       }
       final r = sorted[i];
-      final flagged = OmSheetFlags.needsReview(r, prefill: prefill);
       final labels = OmSheetFlags.panelLabels(r, prefill: prefill);
       final name = hasNames ? (names![omRollKey(r.roll)] ?? '') : '';
       final note = [
