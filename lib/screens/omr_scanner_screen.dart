@@ -575,26 +575,28 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     if (proceed != true) return proceed;
     if (!mounted) return null;
     // Busy dialog for the download; PopScope keeps the back button from
-    // dismissing it mid-download.
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => PopScope(
-        canPop: false,
-        child: const AlertDialog(
-          title: Text('Downloading scanner…'),
-          content: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: ActivityIndicator(strokeWidth: 2),
-              ),
-              SizedBox(width: 12),
-              Expanded(
-                child: Text('This can take a moment on slow connections.'),
-              ),
-            ],
+    // dismissing it mid-download, and the code below closes it.
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: const AlertDialog(
+            title: Text('Downloading scanner…'),
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: ActivityIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text('This can take a moment on slow connections.'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -774,6 +774,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                               )) {
                                 return;
                               }
+                              if (!mounted) return;
                               if (value == 'scan')
                                 await Navigator.push(
                                   context,
@@ -1132,6 +1133,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                   context,
                   PremiumFeature.aiAssistant,
                 )) return;
+                if (!mounted) return;
                 final questions = await Navigator.push<List<Question>>(
                   context,
                   MaterialPageRoute(
@@ -1165,6 +1167,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                 context,
                 PremiumFeature.aiAssistant,
               )) return;
+              if (!mounted) return;
               final q = p.mcqs[i];
               final edited = await Navigator.push<List<Question>>(
                 context,

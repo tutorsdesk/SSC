@@ -282,6 +282,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
         if (_batch) {
           await _submit(await file.readAsBytes());
         } else {
+          if (!mounted) return;
           Navigator.of(context).pop(file.path);
         }
       }
@@ -375,11 +376,12 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
           await _submit(await file.readAsBytes());
         }
       } else if (_current(generation)) {
+        if (!mounted) return;
         Navigator.of(context).pop(file.path);
         return;
       }
     } catch (_) {
-      if (_current(generation)) HapticFeedback.mediumImpact();
+      if (_current(generation)) unawaited(HapticFeedback.mediumImpact());
     } finally {
       if (mounted) setState(() => _capturing = false);
     }
@@ -408,14 +410,14 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
         _mustClear = true;
         _cooldownUntil = DateTime.now().add(const Duration(milliseconds: 400));
       });
-      HapticFeedback.selectionClick();
+      unawaited(HapticFeedback.selectionClick());
       return;
     }
     _sheets.add(sheet);
     // A tick you can feel with the phone held at the desk, plus the click
     // the camera shutter makes — no audio plugin, no file to ship.
-    HapticFeedback.mediumImpact();
-    SystemSound.play(SystemSoundType.click);
+    unawaited(HapticFeedback.mediumImpact());
+    unawaited(SystemSound.play(SystemSoundType.click));
     _flashTimer?.cancel();
     _flashTimer = Timer(_flashFor, () {
       if (mounted) setState(() => _flash = null);

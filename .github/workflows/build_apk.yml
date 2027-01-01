@@ -165,6 +165,18 @@ jobs:
             exit 1
           fi
 
+      - name: Keep the analyzer log
+        # Warnings and infos never fail the gate, so without this the only way
+        # to see them is a local SDK. Uploading the log keeps the report of
+        # non-blocking findings readable from the run itself.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: analyze-log
+          path: analyze.log
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Test (quality gate — blocks on failing tests)
         run: |
           set -o pipefail
