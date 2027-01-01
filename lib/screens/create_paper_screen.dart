@@ -10,6 +10,7 @@ import '../controllers/paper_controller.dart';
 import '../data/questions_data.dart';
 import '../data/english_paper_sync.dart';
 import '../models/paper_draft.dart';
+import '../models/subject_info.dart';
 import '../models/subscription_entitlement.dart';
 import '../theme/design_tokens.dart';
 import '../services/app_style.dart';
