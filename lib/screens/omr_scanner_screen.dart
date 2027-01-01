@@ -15,6 +15,7 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../services/omr/omr_batch.dart';
 import '../services/omr/omr_geometry.dart';
+import '../services/omr/omr_overlay_palette.dart';
 import '../services/omr/omr_qr.dart';
 import '../services/omr/omr_roster.dart';
 import '../services/omr/omr_layout_hint.dart';
@@ -77,16 +78,15 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   static const _letters = ['ক', 'খ', 'গ', 'ঘ'];
 
   // ── Overlay palette ────────────────────────────────────────────────
-  // The verdict hues are the app's status colours; the two accents mark
-  // the reads that are *not* graded — indigo for the identity panels
-  // (roll / registration / subject), teal for the set code — so a tutor
-  // can tell at a glance which part of the sheet a marker belongs to.
-  static const _ovCorrect = Color(0xFF12A150);
-  static const _ovWrong = Color(0xFFE5484D);
-  static const _ovReview = Color(0xFFE08700);
-  static const _ovBlank = Color(0xFF8A93A6);
-  static const _ovIdentity = Color(0xFF3157D5);
-  static const _ovSet = Color(0xFF0E9488);
+  // Shared with every legend that explains the markers (see
+  // [OmrOverlayColors]); keep the names local so the painter below reads
+  // the same as it always did.
+  static const _ovCorrect = OmrOverlayColors.correct;
+  static const _ovWrong = OmrOverlayColors.wrong;
+  static const _ovReview = OmrOverlayColors.review;
+  static const _ovBlank = OmrOverlayColors.blank;
+  static const _ovIdentity = OmrOverlayColors.identity;
+  static const _ovSet = OmrOverlayColors.set;
 
   Uint8List? _photoBytes;
   ui.Image? _photoImage;
@@ -1848,6 +1848,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       final outcome = await reviewOmrSheet(
         context,
         result,
+        annotatedJpeg: _liveOverlays[current.id],
         title: _roster == null
             ? 'Roll ${omRollText(current.roll)}'
             : _roster!.labelFor(current.roll),
@@ -3134,19 +3135,26 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         }
         if (!res.ok) continue; // unreadable sheet — skip, keep going
         if (!mounted) return;
+        // Draw the marked sheet first, so the review screen can show the
+        // teacher the same overlay the verdict was drawn on.
+        var graded = OMrScanner.grade(res, _key);
+        var overlay = await _buildOverlay(res, graded, photoBytes: bytes);
         final reviewed = await reviewOmrSheet(
           context,
           res,
+          annotatedJpeg: overlay,
           title: 'Review sheet $idx of ${picked.length}',
           subtitle: _examSubtitle(),
         );
         if (reviewed == null) continue;
         if (!mounted) return;
-        res = reviewed.result;
-        final g = OMrScanner.grade(res, _key);
-        final rec = _recordOf(res, g);
-        // Overlay for the batch review (swipe through every sheet).
-        final overlay = await _buildOverlay(res, g, photoBytes: bytes);
+        if (!identical(reviewed.result, res)) {
+          // The teacher corrected a reading: the markers must follow it.
+          res = reviewed.result;
+          graded = OMrScanner.grade(res, _key);
+          overlay = await _buildOverlay(res, graded, photoBytes: bytes);
+        }
+        final rec = _recordOf(res, graded);
         items.add(rec);
         overlays.add(overlay);
         await OmrStore.addRecord(rec);

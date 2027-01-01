@@ -1,6 +1,12 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
+import '../services/omr/omr_geometry.dart';
+import '../services/omr/omr_overlay_palette.dart';
 import '../services/omr/omr_scanner.dart';
 import '../theme/design_tokens.dart';
 import 'td_ui.dart';
@@ -357,18 +363,33 @@ class _IdentityCardState extends State<_IdentityCard> {
             ],
           ),
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (var i = 0; i < digits.length; i++)
-                _DigitBox(
-                  digit: digits[i],
-                  active: _active == i,
-                  onTap: () =>
-                      setState(() => _active = _active == i ? null : i),
-                ),
-            ],
+          // One row, always: the 10-digit registration panel used to wrap
+          // 8 + 2 on a narrow phone. The boxes share the width that is
+          // actually available, capped at their comfortable size, so every
+          // digit lines up on a single row even at 320 dp.
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 5.0;
+              const widest = 34.0;
+              const narrowest = 21.0;
+              final count = digits.length;
+              final fits = (constraints.maxWidth - gap * (count - 1)) / count;
+              final width = fits.clamp(narrowest, widest).toDouble();
+              return Row(
+                children: [
+                  for (var i = 0; i < count; i++) ...[
+                    if (i > 0) const SizedBox(width: gap),
+                    _DigitBox(
+                      digit: digits[i],
+                      active: _active == i,
+                      width: width,
+                      onTap: () =>
+                          setState(() => _active = _active == i ? null : i),
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
           if (_active != null) ...[
             const SizedBox(height: 10),
@@ -409,9 +430,13 @@ class _DigitBox extends StatelessWidget {
   final bool active;
   final VoidCallback onTap;
 
+  /// Laid out by the parent row: ten registration boxes share one line.
+  final double width;
+
   const _DigitBox({
     required this.digit,
     required this.onTap,
+    this.width = 34,
     this.active = false,
   });
 
@@ -425,7 +450,7 @@ class _DigitBox extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadii.pill),
         onTap: onTap,
         child: Container(
-          width: 34,
+          width: width,
           height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
@@ -439,12 +464,20 @@ class _DigitBox extends StatelessWidget {
               width: active ? 1.6 : 1,
             ),
           ),
-          child: Text(
-            digit,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-              color: unread ? AppColors.amberInk : AppColors.text,
+          // Scale the glyph down with the box so a 10-box row never clips.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                digit,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: unread ? AppColors.amberInk : AppColors.text,
+                ),
+              ),
             ),
           ),
         ),
@@ -461,6 +494,12 @@ Future<OmReviewOutcome?> reviewOmrSheet(
   String title = 'Review OMR sheet',
   String? subtitle,
 
+  /// The graded sheet the scanner drew its markers on — the image the teacher
+  /// was just looking at, green/red/amber dots and all. Preferred over the
+  /// plain [OmScanResult.rectifiedJpeg] crop when the caller has it, so the
+  /// review previews exactly what the verdict came from.
+  Uint8List? annotatedJpeg,
+
   /// 1-based position in the queue of unclear sheets, and the queue size.
   /// Zero hides the amber counter and leaves a single Done button.
   int unclearIndex = 0,
@@ -473,6 +512,7 @@ Future<OmReviewOutcome?> reviewOmrSheet(
           initial: initial,
           title: title,
           subtitle: subtitle,
+          annotatedJpeg: annotatedJpeg,
           unclearIndex: unclearIndex,
           unclearTotal: unclearTotal,
         ),
@@ -483,6 +523,7 @@ class _ReviewScreen extends StatefulWidget {
   final OmScanResult initial;
   final String title;
   final String? subtitle;
+  final Uint8List? annotatedJpeg;
   final int unclearIndex;
   final int unclearTotal;
 
@@ -490,6 +531,7 @@ class _ReviewScreen extends StatefulWidget {
     required this.initial,
     required this.title,
     required this.subtitle,
+    this.annotatedJpeg,
     required this.unclearIndex,
     required this.unclearTotal,
   });
@@ -595,6 +637,12 @@ class _ReviewScreenState extends State<_ReviewScreen> {
         ),
       );
 
+  /// The marked sheet when the caller handed one over — that is the image the
+  /// verdict was drawn on — and otherwise the scanner's plain front-on crop.
+  /// Never the raw camera photo: a sideways phone shot would be unreadable
+  /// here.
+  Uint8List? get _previewJpeg => widget.annotatedJpeg ?? result.rectifiedJpeg;
+
   Widget _gradingCard() {
     final pct = (_progress * 100).round();
     return TdCard(
@@ -629,45 +677,111 @@ class _ReviewScreenState extends State<_ReviewScreen> {
               color: AppColors.emerald,
             ),
           ),
-          if (result.rectifiedJpeg != null) ...[
+          if (_previewJpeg != null) ...[
             const SizedBox(height: 14),
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.mint,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppColors.emerald, width: 1.4),
-              ),
-              padding: const EdgeInsets.all(8),
-              child: SizedBox(
-                height: 230,
-                width: double.infinity,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: InteractiveViewer(
-                    maxScale: 5,
-                    child: Image.memory(
-                      result.rectifiedJpeg!,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            _SheetPreview(_previewJpeg!),
           ],
           const SizedBox(height: 14),
+          // The key must read like the markers do: the overlay paints the
+          // identity panels blue and the set code teal (see
+          // [OmrOverlayColors]), never black or grey.
           const Wrap(
             spacing: 12,
             runSpacing: 6,
             children: [
-              _LegendDot('Correct', AppColors.emerald),
-              _LegendDot('Wrong', AppColors.danger),
-              _LegendDot('Review', AppColors.amberCtaDeep),
-              _LegendDot('Roll', AppColors.text),
-              _LegendDot('Set', AppColors.muted),
+              _LegendDot('Correct', OmrOverlayColors.correct),
+              _LegendDot('Wrong', OmrOverlayColors.wrong),
+              _LegendDot('Review', OmrOverlayColors.review),
+              // The same indigo paints the roll, registration and subject
+              // panels on the sheet; "Roll" names the key in one word.
+              _LegendDot('Roll', OmrOverlayColors.identity),
+              _LegendDot('Set', OmrOverlayColors.set),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The graded sheet inside the "Review Grading" card.
+///
+/// The frame hugs the image instead of padding a full-width box: a portrait
+/// sheet used to sit in a mint box with wide empty bands either side. The
+/// image's own aspect ratio is read once (the JPEG dimensions are only
+/// available asynchronously), and the frame is laid out from it — falling
+/// back to A4, which is what an OMR sheet is.
+class _SheetPreview extends StatefulWidget {
+  final Uint8List jpeg;
+
+  const _SheetPreview(this.jpeg);
+
+  @override
+  State<_SheetPreview> createState() => _SheetPreviewState();
+}
+
+class _SheetPreviewState extends State<_SheetPreview> {
+  /// Width / height of the previewed sheet, once decoded.
+  double? _aspect;
+
+  @override
+  void initState() {
+    super.initState();
+    _measure();
+  }
+
+  Future<void> _measure() async {
+    try {
+      final frame = await (await ui.instantiateImageCodec(widget.jpeg))
+          .getNextFrame();
+      final image = frame.image;
+      final aspect = image.width / image.height;
+      image.dispose();
+      if (!mounted || !aspect.isFinite || aspect <= 0) return;
+      setState(() => _aspect = aspect);
+    } catch (_) {
+      // A preview that cannot be measured still renders at the A4 fallback.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final aspect = _aspect ?? OMrGeometry.pageW / OMrGeometry.pageH;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Tall enough to judge a filled bubble, short enough to leave the
+        // question grid above the fold.
+        const maxHeight = 300.0;
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : OMrGeometry.pageW;
+        final height = math.min(maxHeight, width / aspect);
+        return Container(
+          decoration: BoxDecoration(
+            color: AppColors.mint,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.emerald, width: 1.4),
+          ),
+          // Tight around the sheet: 4 px, not the 8 that used to leave a mint
+          // gutter inside the frame on every side.
+          padding: const EdgeInsets.all(4),
+          child: SizedBox(
+            width: height * aspect,
+            height: height,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: InteractiveViewer(
+                maxScale: 5,
+                child: Image.memory(
+                  widget.jpeg,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

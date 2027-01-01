@@ -1,8 +1,13 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:tutors_desk/services/omr/omr_overlay_palette.dart';
 import 'package:tutors_desk/services/omr/omr_scanner.dart';
 import 'package:tutors_desk/services/omr/omr_store.dart';
 import 'package:tutors_desk/theme/app_theme.dart';
+import 'package:tutors_desk/theme/design_tokens.dart';
 import 'package:tutors_desk/widgets/td_ui.dart';
 import 'package:tutors_desk/widgets/omr_answer_review.dart';
 
@@ -31,6 +36,41 @@ OmScanRecord record({String roll = '2907?5', String registration = '1234'}) =>
 Widget host(Widget child) => MaterialApp(
       theme: AppTheme.light(),
       home: child,
+    );
+
+
+/// A small, decodable JPEG standing in for the marked sheet.
+Uint8List sheetJpeg({int width = 60, int height = 90}) {
+  final image = img.Image(width: width, height: height);
+  img.fill(image, color: img.ColorRgb8(250, 250, 245));
+  return Uint8List.fromList(img.encodeJpg(image, quality: 90));
+}
+
+Widget openHost(
+  OmScanResult seeded, {
+  Uint8List? annotatedJpeg,
+  String title = 'Roll 2907?5',
+  int unclearIndex = 0,
+  int unclearTotal = 0,
+}) =>
+    host(
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => reviewOmrSheet(
+                context,
+                seeded,
+                annotatedJpeg: annotatedJpeg,
+                title: title,
+                unclearIndex: unclearIndex,
+                unclearTotal: unclearTotal,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
     );
 
 void main() {
@@ -178,6 +218,117 @@ void main() {
       expect(find.text('Roll'), findsOneWidget);
       expect(find.text('Roll unclear'), findsNothing);
       expect(save().onTap, isNull);
+    });
+
+    testWidgets('the key uses the overlay colours: blue roll, teal set', (
+      tester,
+    ) async {
+      await tester.pumpWidget(openHost(OmScanResult.fromRecord(record())));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // Every dot in the legend is a 7×7 circle; collect their colours.
+      final dots = <Color>{};
+      for (final c in tester.widgetList<Container>(find.byType(Container))) {
+        final decoration = c.decoration;
+        if (decoration is! BoxDecoration) continue;
+        if (decoration.shape != BoxShape.circle) continue;
+        final color = decoration.color;
+        if (color != null) dots.add(color);
+      }
+      expect(dots, contains(OmrOverlayColors.correct));
+      expect(dots, contains(OmrOverlayColors.wrong));
+      expect(dots, contains(OmrOverlayColors.review));
+      // The two that used to be black and grey now match the markers the
+      // scanner paints on the sheet.
+      expect(dots, contains(OmrOverlayColors.identity));
+      expect(dots, contains(OmrOverlayColors.set));
+      expect(OmrOverlayColors.identity, isNot(AppColors.text));
+      expect(OmrOverlayColors.set, isNot(AppColors.muted));
+    });
+
+    testWidgets('the preview shows the marked sheet when the scanner has one', (
+      tester,
+    ) async {
+      final marked = sheetJpeg();
+      await tester.pumpWidget(
+        openHost(OmScanResult.fromRecord(record()), annotatedJpeg: marked),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final providers = [
+        for (final image in tester.widgetList<Image>(find.byType(Image)))
+          image.image,
+      ];
+      final shown = providers.whereType<MemoryImage>().toList();
+      expect(shown, hasLength(1));
+      expect(shown.single.bytes, marked);
+    });
+
+    testWidgets('no marked sheet and no crop means no preview frame', (
+      tester,
+    ) async {
+      await tester.pumpWidget(openHost(OmScanResult.fromRecord(record())));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Image), findsNothing);
+    });
+
+    testWidgets('all ten registration boxes share one row', (tester) async {
+      // A narrow phone: the 10-digit panel used to wrap 8 + 2 here.
+      tester.view.physicalSize = const Size(320 * 3, 640 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final seeded = OmScanResult.fromRecord(
+        record(registration: '1234567890'),
+      );
+      await tester.pumpWidget(
+        host(
+          Scaffold(
+            body: SingleChildScrollView(
+              child: OmrAnswerReview(result: seeded, onChanged: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final card = find
+          .ancestor(
+            of: find.text('Registration'),
+            matching: find.byType(TdCard),
+          )
+          .first;
+      // The ten boxes are the only 21–34 dp wide, 40 dp tall squares in the
+      // card; the Save pill is far wider, so it cannot sneak in.
+      final boxes = tester
+          .widgetList<Container>(
+            find.descendant(of: card, matching: find.byType(Container)),
+          )
+          .where((c) {
+            final size = tester.getSize(find.byWidget(c));
+            return size.height == 40 &&
+                size.width >= 21 &&
+                size.width <= 34;
+          })
+          .toList();
+      expect(boxes, hasLength(10));
+
+      final tops = <double>{};
+      for (final box in boxes) {
+        tops.add(tester.getTopLeft(find.byWidget(box)).dy.roundToDouble());
+      }
+      expect(tops, hasLength(1), reason: 'ten boxes on one line');
+
+      // And they fit: the row stays inside the card.
+      final first = tester.getTopLeft(find.byWidget(boxes.first)).dx;
+      final last = tester.getTopRight(find.byWidget(boxes.last)).dx;
+      final cardRect = tester.getRect(card);
+      expect(last - first, lessThanOrEqualTo(cardRect.width));
     });
   });
 }

@@ -101,6 +101,17 @@ class OmScanResult {
   /// against how much ink was really there (faint pen vs. wrong position).
   final List<String>? inkDiag;
 
+  /// Quarter turns the sheet was found lying at in the photo (0 = upright in
+  /// the frame, 1 = turned 90° clockwise, 2 = upside down, 3 = 270°).
+  ///
+  /// The alignment vote always evaluates all four corner rotations, so a
+  /// landscape frame holding a sideways sheet still reads upright: every
+  /// panel and bubble below is sampled through the winning homography, never
+  /// at frame coordinates.
+  /// Callers use this to say so — and a diagnostic can tell a straightened
+  /// read from an upright one without guessing.
+  final int alignRotation;
+
   /// A front-on, auto-cropped JPEG of just the sheet (A4-proportioned,
   /// long side ≈1500 px). Present for uploaded photos after a successful
   /// alignment, so they get the same "cropped sheet" look the document
@@ -137,6 +148,7 @@ class OmScanResult {
     this.needsReview = const [],
     this.panelShifts = const {},
     this.qrText,
+    this.alignRotation = 0,
   });
 
   /// True when question [index] (0-based) should be reviewed by the tutor.
@@ -225,6 +237,7 @@ class OmScanResult {
       rectifiedJpeg: rectifiedJpeg,
       panelShifts: panelShifts,
       qrText: qrText,
+      alignRotation: alignRotation,
       // A teacher override is an explicit decision: its flag is cleared.
       needsReview: [
         for (var i = 0; i < next.length; i++)
@@ -1291,6 +1304,15 @@ class OMrScanner {
     final rectifiedCrop =
         !rectified ? rectifiedJpeg(srcBytes, srcW, srcH, w, h, hom) : null;
 
+    // How far the sheet was lying from upright in the frame, read back from
+    // the winning homography itself: the page's own "down" direction tells
+    // the quarter turn, whichever alignment path produced the fit (marks,
+    // parallelogram, similarity or page bounds). Reads below are always
+    // sampled through this fit, so a landscape photo of a sideways sheet
+    // still comes back upright.
+    final quarterTurn = rotationOf(hom);
+    dbg['alignRotation'] = quarterTurn;
+
     return OmScanResult._(
       total: total,
       answers: answers,
@@ -1305,12 +1327,31 @@ class OMrScanner {
       scale: scl,
       workWidth: w,
       workHeight: h,
+      alignRotation: quarterTurn,
       inkDiag: diagLines,
       debug: dbg,
       rectifiedJpeg: rectifiedCrop,
       panelShifts: panelShifts,
       qrText: qrPayload?.text,
     );
+  }
+
+  /// The quarter turn a page→frame homography represents: 0 when the sheet
+  /// lies upright in the frame, 1 when it was turned 90° clockwise, 2 when it
+  /// is upside down and 3 at 270°.
+  ///
+  /// Measured on the page's long side (its "down" direction), because that is
+  /// the one a sideways sheet turns first: at 0° it points down the frame, at
+  /// 90° left, at 180° up and at 270° right. A quarter turn either way is
+  /// enough for the printed panels and bubbles — they are sampled through the
+  /// homography, so the rotation needs no separate correction.
+  static int rotationOf(List<double> hom) {
+    final origin = applyHomography(hom, const ui.Offset(0, 0));
+    final down = applyHomography(hom, ui.Offset(0, OMrGeometry.pageH));
+    final d = down - origin;
+    if (!d.dx.isFinite || !d.dy.isFinite) return 0;
+    if (d.dy.abs() >= d.dx.abs()) return d.dy >= 0 ? 0 : 2;
+    return d.dx >= 0 ? 3 : 1;
   }
 
   /// Grades [result] against [key] (option index per question).

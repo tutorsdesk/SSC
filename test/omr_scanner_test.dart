@@ -607,6 +607,70 @@ void main() {
       expect(res.setCode, 1);
     });
 
+    test('sheet rotated 90° counter-clockwise in a landscape photo', () async {
+      final page = _buildOmPage(
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        registration: '1234567890',
+        subject: '109',
+        setOption: 1,
+      );
+      // Page TL → photo BL, TR → TL, BR → TR, BL → BR: the sheet lies on its
+      // left side, i.e. a phone shot stored 90° counter-clockwise. Rotating
+      // the other way from the clockwise case means the winning candidate is
+      // the r3 quarter-turn, not r1 — the two are different corner
+      // correspondences, and only the probe decides between them.
+      final h = OMrScanner.homographyFrom4(_pageMarks(), [
+        const Offset(200, 1350), // page TL → photo BL
+        const Offset(250, 150), // page TR → photo TL
+        const Offset(1950, 1400), // page BL → photo BR
+        const Offset(1990, 200), // page BR → photo TR
+      ])!;
+      final photo = _warp(page, h, 2200, 1600);
+      final bytes = img.encodeJpg(photo, quality: 92);
+
+      final res = await OMrScanner.scan(bytes, total: total);
+      expect(res.ok, isTrue, reason: res.error);
+      // Every read must come back upright: the answers, and the printed
+      // Roll / Registration / Subject / Set panels that sit in the header.
+      expect(res.answers, answers);
+      expect(res.roll, '001234');
+      expect(res.registration, '1234567890');
+      expect(res.subjectCode, '109');
+      expect(res.setCode, 1);
+      // The sheet snapped upright: the winning alignment vote is a quarter
+      // turn (never the sideways 0° reading), which is what makes the digits
+      // and the bubbles sample their printed positions in a landscape frame.
+      final vote = _alignVote(res);
+      expect(vote, isNotNull);
+      expect(vote!.rot % 2, 1);
+      // The result carries the quarter turn it straightened the sheet by.
+      expect(res.alignRotation, 3);
+    });
+
+    test('rotationOf reads the quarter turn back from the homography', () {
+      // A portrait-shaped sheet in a portrait-shaped photo, turned by 0..3
+      // quarter turns. The helper reports which way the sheet was lying, so a
+      // read can be traced (and the review screen can say "straightened")
+      // without re-running the vote.
+      const tl = Offset(200, 150);
+      const tr = Offset(1500, 200);
+      const br = Offset(1450, 2350);
+      const bl = Offset(250, 2300);
+      // Photo corner each page corner lands on, at quarter turn `turn`.
+      final corners = [tl, tr, br, bl];
+      Offset pick(int i, int turn) => corners[(i + turn) % 4];
+      List<Offset> at(int turn) =>
+          [pick(0, turn), pick(1, turn), pick(3, turn), pick(2, turn)];
+
+      for (var turn = 0; turn < 4; turn++) {
+        final hom = OMrScanner.homographyFrom4(_pageMarks(), at(turn))!;
+        expect(OMrScanner.rotationOf(hom), turn, reason: 'turn $turn');
+      }
+    });
+
     test('sheet rotated 180° in a portrait photo', () async {
       final page = _buildOmPage(
         total: total,
