@@ -1396,7 +1396,6 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
       ),
     );
   }
-
 }
 
 /// Opens an archived exam's class summary: roster matching, correction of the
