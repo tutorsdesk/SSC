@@ -17,6 +17,7 @@ import '../data/bangla_2nd/bangla_2nd_written_questions.dart';
 import '../data/question_figure.dart';
 import '../data/questions_data.dart';
 import 'app_settings.dart';
+import 'omr/omr_batch.dart';
 import 'omr/omr_geometry.dart';
 import 'omr/omr_qr.dart';
 import '../theme/design_tokens.dart';
@@ -2644,6 +2645,224 @@ class PaperPdf {
       await Printing.layoutPdf(onLayout: (format) async => bytes);
     } catch (_) {
       await Printing.sharePdf(bytes: bytes, filename: 'omr_scorecard.pdf');
+    }
+  }
+
+  /// The class list, shared as a one-page-per-34-sheets PDF.
+  ///
+  /// Drawn through the same canvas/font path as the scorecard, so a Bengali
+  /// title or subject renders exactly as it does everywhere else in the
+  /// app — the `pdf` package's own text widgets would need a font with
+  /// Bengali coverage that the print stack does not otherwise carry.
+  static Future<void> shareOmrClassList({
+    required String title,
+    required String subject,
+    required String setCode,
+    required int total,
+    required List<OmScanRecord> records,
+    required bool prefill,
+    String fileName = 'omr_class_list.pdf',
+  }) async {
+    await _loadFonts();
+
+    final pages = <Uint8List>[];
+    const double sw = 1654.0;
+    const double sh = 2339.0;
+    final double margin = 40 * _k;
+    final double bottomY = sh - margin;
+    final double contentW = sw - 2 * margin;
+
+    late ui.PictureRecorder rec;
+    late Canvas canvas;
+    double y = margin;
+
+    void begin() {
+      rec = ui.PictureRecorder();
+      canvas = Canvas(rec, Rect.fromLTWH(0, 0, sw, sh));
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, sw, sh),
+        Paint()..color = const Color(0xFFFFFFFF),
+      );
+      y = margin;
+    }
+
+    Future<void> commit() async {
+      final img = await rec.endRecording().toImage(_W, _H);
+      final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+      pages.add(bd!.buffer.asUint8List());
+    }
+
+    TextStyle st(double size, bool isBold, double lineHeight) => TextStyle(
+          fontFamily: isBold ? (_bold ?? _regular) : _regular,
+          fontFamilyFallback: _fb(isBold),
+          fontWeight:
+              (isBold && _bold == null) ? FontWeight.w700 : FontWeight.w400,
+          fontSize: size * _k,
+          height: lineHeight,
+          color: const Color(0xFF16203A),
+        );
+
+    TextPainter makePainter(
+      String text,
+      double size, {
+      bool isBold = false,
+      TextAlign align = TextAlign.left,
+    }) =>
+        TextPainter(
+          text: TextSpan(text: text, style: st(size, isBold, 1.35)),
+          textDirection: TextDirection.ltr,
+          textAlign: align,
+        );
+
+    final summary = OmBatchSummary.of(records, prefill: prefill);
+    final now = DateTime.now();
+    final dateStr =
+        '${now.day.toString().padLeft(2, '0')}/'
+        '${now.month.toString().padLeft(2, '0')}/${now.year}';
+
+    begin();
+    var header = makePainter('OMR ক্লাস লিস্ট', 16, isBold: true)
+      ..layout(maxWidth: contentW);
+    header.paint(canvas, Offset(margin + (contentW - header.width) / 2, y));
+    y += header.height + 2 * _k;
+    header = makePainter(title, 12.5, isBold: true)..layout(maxWidth: contentW);
+    header.paint(canvas, Offset(margin + (contentW - header.width) / 2, y));
+    y += header.height + 2 * _k;
+    header = makePainter(
+      'বিষয়ঃ ${subject.isEmpty ? '—' : subject}   •   '
+      'সেটঃ ${setCode.isEmpty ? '—' : setCode}   •   '
+      'প্রশ্নঃ ${_bn(total)}   •   তারিখঃ $dateStr',
+      10,
+    )..layout(maxWidth: contentW);
+    header.paint(canvas, Offset(margin, y));
+    y += header.height + 6 * _k;
+
+    // Summary line: sheets, average, best, worst, and how many need a look.
+    final summaryText = 'মোট শিটঃ ${_bn(summary.count)}   '
+        'গড়ঃ ${_bn(summary.averagePercent.round())}%   '
+        'সর্বোচ্চঃ ${_bn(summary.bestPercent.round())}%   '
+        'সর্বনিম্নঃ ${_bn(summary.worstPercent.round())}%   '
+        'পরীক্ষা প্রয়োজনঃ ${_bn(summary.unclear)}';
+    final summaryPainter = makePainter(summaryText, 10.5, isBold: true)
+      ..layout(maxWidth: contentW);
+    summaryPainter.paint(canvas, Offset(margin, y));
+    y += summaryPainter.height + 8 * _k;
+
+    // Column layout for the table.
+    final cols = <(String, double)>[
+      ('#', 60 * _k),
+      ('রোল', 0),
+      ('প্রাপ্ত', 150 * _k),
+      ('%', 110 * _k),
+      ('মন্তব্য', 300 * _k),
+    ];
+    final fixed = cols[0].$2 + cols[2].$2 + cols[3].$2 + cols[4].$2;
+    final rollW = contentW - fixed;
+    final rowH = 26.0 * _k;
+    final line = Paint()
+      ..color = const Color(0xFF16203A)
+      ..strokeWidth = .7 * _k;
+
+    void rowBorder(double top) {
+      canvas.drawLine(
+        Offset(margin, top),
+        Offset(margin + contentW, top),
+        line,
+      );
+    }
+
+    void drawHeaderRow() {
+      rowBorder(y);
+      var x = margin;
+      const heads = ['#', 'রোল', 'প্রাপ্ত', '%', 'মন্তব্য'];
+      final widths = [cols[0].$2, rollW, cols[2].$2, cols[3].$2, cols[4].$2];
+      for (var i = 0; i < heads.length; i++) {
+        final tp = makePainter(heads[i], 9.5, isBold: true)
+          ..layout(maxWidth: widths[i] - 6 * _k, minWidth: widths[i] - 6 * _k);
+        tp.paint(canvas, Offset(x + 3 * _k, y + 4 * _k));
+        x += widths[i];
+      }
+      y += rowH;
+      rowBorder(y);
+    }
+
+    drawHeaderRow();
+    final sorted = sortRecords(records, OmBatchSort.roll, prefill: prefill);
+    for (var i = 0; i < sorted.length; i++) {
+      if (y + rowH > bottomY) {
+        rowBorder(y);
+        await commit();
+        begin();
+        drawHeaderRow();
+      }
+      final r = sorted[i];
+      final flagged = OmSheetFlags.needsReview(r, prefill: prefill);
+      final labels = OmSheetFlags.panelLabels(r, prefill: prefill);
+      final note = [
+        ...labels,
+        if (r.reviewIndices.isNotEmpty)
+          'প্রশ্ন ${r.reviewIndices.map((q) => _bn(q + 1)).join(', ')}',
+      ].join(' · ');
+      final percent =
+          r.total == 0 ? '—' : (r.score * 100 / r.total).toStringAsFixed(0);
+      final cells = [
+        _bn(i + 1),
+        r.roll.isEmpty ? '—' : r.roll,
+        '${_bn(r.score)}/${_bn(r.total)}',
+        '$percent%',
+        note.isEmpty ? '—' : note,
+      ];
+      final widths = [cols[0].$2, rollW, cols[2].$2, cols[3].$2, cols[4].$2];
+      var x = margin;
+      for (var c = 0; c < cells.length; c++) {
+        final tp = makePainter(
+          cells[c],
+          10,
+          isBold: c == 1,
+          // The comment column is the only one that may need the amber.
+        )..layout(maxWidth: widths[c] - 6 * _k);
+        if (c == 4 && note.isNotEmpty) {
+          // Amber marks a sheet that needs a human, exactly as on screen.
+          final amber = makePainter(cells[c], 10);
+          amber.text = TextSpan(
+            text: cells[c],
+            style: st(10, false, 1.35).copyWith(
+              color: const Color(0xFFB26B00),
+              fontWeight: FontWeight.w700,
+            ),
+          );
+          amber.layout(maxWidth: widths[c] - 6 * _k);
+          amber.paint(canvas, Offset(x + 3 * _k, y + 5 * _k));
+        } else {
+          tp.paint(canvas, Offset(x + 3 * _k, y + 5 * _k));
+        }
+        x += widths[c];
+      }
+      y += rowH;
+      rowBorder(y);
+    }
+    await commit();
+
+    final doc = pw.Document();
+    for (final png in pages) {
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (_) => pw.Image(
+            pw.MemoryImage(png),
+            width: PdfPageFormat.a4.width,
+            height: PdfPageFormat.a4.height,
+            fit: pw.BoxFit.fill,
+          ),
+        ),
+      );
+    }
+    final bytes = await doc.save();
+    try {
+      await Printing.layoutPdf(onLayout: (format) async => bytes);
+    } catch (_) {
+      await Printing.sharePdf(bytes: bytes, filename: fileName);
     }
   }
 

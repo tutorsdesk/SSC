@@ -1,30 +1,79 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' show PathFillType;
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../services/omr/omr_quality.dart';
+import '../services/omr/omr_store.dart';
 import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../services/local_diagnostics.dart';
 import '../widgets/motion_policy.dart';
 import '../widgets/app_icon.dart';
 
-/// Full-screen guided OMR capture.
+/// One sheet, back from the scanner: its saved record plus the verdict
+/// overlay drawn on its own photo, for the flash and the batch list.
+class OmLiveSheet {
+  final OmScanRecord record;
+  final Uint8List? overlay;
+
+  /// A quiet line about this sheet ("Different paper: Physics", "Roll
+  /// unread") shown under the score toast. Null when there is nothing to
+  /// say.
+  final String? note;
+
+  /// True when the sheet carries something a teacher should look at.
+  final bool needsReview;
+
+  const OmLiveSheet({
+    required this.record,
+    this.overlay,
+    this.note,
+    this.needsReview = false,
+  });
+}
+
+/// What the camera needs from the scanner screen to run a batch: the pill
+/// text (which the scanner keeps current after a paper switch), whether
+/// batch mode starts on, where a captured photo goes, and how to change the
+/// paper without leaving the camera.
+class OmLiveScanConfig {
+  final ValueListenable<String> pill;
+  final bool batchMode;
+  final Future<OmLiveSheet?> Function(Uint8List bytes) onSheet;
+  final Future<void> Function(BuildContext context) onPickPaper;
+
+  const OmLiveScanConfig({
+    required this.pill,
+    required this.batchMode,
+    required this.onSheet,
+    required this.onPickPaper,
+  });
+}
+
+/// Camera-first OMR capture.
 ///
-/// Shows the live camera with an auto-bounding box that tracks the sheet's
-/// detected edges (four corner handles; green when ready), live
-/// "sheet / marks / sharp" indicators, and auto-captures when the frame
-/// stays good for a short streak. Before the sheet is detected it shows a
-/// static A4 guide for framing. Pops with the captured photo path,
-/// 'system' (fall back to the system camera) or null (cancelled).
+/// Two modes share one camera pipeline:
+///
+///  • **Single** ([config] null) — the guided shot that pops with the photo
+///    path, 'system' (fall back to the system camera) or null (cancelled).
+///    This is what the setup screen has always used.
+///  • **Batch** ([config] set) — the scanner screen's stack mode. Every
+///    sheet that holds steady is captured, handed to the caller to scan and
+///    file, and acknowledged with a haptic tick, a click and a one-second
+///    toast — then the camera stays live for the next student. Leaving with
+///    Done returns the whole sitting.
 class OmLiveScanScreen extends StatefulWidget {
-  const OmLiveScanScreen({super.key});
+  final OmLiveScanConfig? config;
+
+  const OmLiveScanScreen({super.key, this.config});
 
   @override
   State<OmLiveScanScreen> createState() => _OmLiveScanScreenState();
@@ -52,7 +101,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
 
   /// Auto-capture on/off. When off, the box still shows readiness (green =
   /// locked) but the user presses the shutter to capture.
-  bool _autoCapture = true;
+  late bool _autoCapture;
 
   /// Stream health: some phones deliver no image-stream frames at all
   /// (preview works, analysis doesn't). A watchdog flips [_streamDead] so
@@ -64,19 +113,52 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
   Timer? _desktopSampler;
   bool _samplingDesktop = false;
 
+  // ── batch state ────────────────────────────────────────────────────
+  /// Sheets filed in this sitting, in scan order.
+  final List<OmLiveSheet> _sheets = [];
+
+  /// True while a capture is being scanned and filed: the guide freezes and
+  /// auto-capture cannot fire again.
+  bool _filing = false;
+
+  /// No second auto-capture before this instant. Long enough to move the
+  /// finished sheet off the desk, short enough never to feel like a wait.
+  DateTime _cooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The camera must see the sheet leave the frame (or stop looking ready)
+  /// before the same sheet can be captured twice.
+  bool _mustClear = false;
+
+  /// The toast shown over the live view after a capture.
+  OmLiveSheet? _flash;
+  Timer? _flashTimer;
+
   // At the ~15 fps analysis rate an uninterrupted run to target takes
-  // ~0.55 s; the leak lets a real capture land in roughly 0.6-1.2 s of
-  // "mostly good" framing instead of demanding 15 perfect frames.
+  // ~0.55 s, which is the "held steady for about half a second" the batch
+  // mode promises; the leak lets a real capture land in roughly 0.6-1.2 s
+  // of "mostly good" framing instead of demanding 15 perfect frames.
   static const _confidenceTarget = 8;
   static const _confidenceLoss = 3;
   static const _minFrameGap = Duration(milliseconds: 66);
   static const _minFrameGapHunt = Duration(milliseconds: 90);
   static const _streamDeadline = Duration(milliseconds: 2500);
+  static const _cooldown = Duration(milliseconds: 1200);
+  static const _flashFor = Duration(milliseconds: 1200);
+
+  /// Batch mode: a sheet is only taken when all four corner marks are on
+  /// screen and the frame is sharper than the minimum — auto-capture that
+  /// fires on half a sheet costs more time than it saves.
+  static const _batchMarks = 4;
+  static const _batchSharpness = 50;
+
+  OmLiveScanConfig? get _config => widget.config;
+  bool get _batch => _config != null;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _autoCapture = _config?.batchMode ?? true;
     _start();
   }
 
@@ -164,8 +246,9 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
       setState(() {
         _starting = false;
         _error = denied
-            ? 'Camera permission is off. Allow it in settings, or use the system camera.'
-            : 'Camera could not start. Use the system camera instead.';
+            ? 'Camera permission is off. Allow it in settings, or use the '
+                'gallery instead.'
+            : 'Camera could not start. Use the gallery instead.';
       });
     }
   }
@@ -197,7 +280,11 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
       // completing the scan while keeping desktop capture responsive.
       if (_autoCapture && _confidence >= 2 && _current(generation)) {
         _desktopSampler?.cancel();
-        Navigator.of(context).pop(file.path);
+        if (_batch) {
+          await _submit(await file.readAsBytes());
+        } else {
+          Navigator.of(context).pop(file.path);
+        }
       }
     } catch (error, stack) {
       unawaited(
@@ -207,6 +294,10 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
       _samplingDesktop = false;
     }
   }
+
+  /// True when the sheet in frame is good enough to take in batch mode.
+  bool _batchReady(OmFrameQuality q) =>
+      q.ready && q.marks >= _batchMarks && q.sharpness >= _batchSharpness;
 
   void _onFrame(CameraImage frame) {
     // While a capture is being processed the guidance can't change the
@@ -232,14 +323,26 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     _framesSeen++;
     final prev = _quality;
     _quality = q;
-    _confidence = q.ready
+    // A sheet that has been taken has to leave the frame before the same
+    // sheet can be taken again — the guard against double-scanning one
+    // student twice.
+    if (_mustClear && !(q.ready && (_batch ? _batchReady(q) : true))) {
+      _mustClear = false;
+    }
+    final good = _batch ? _batchReady(q) : q.ready;
+    _confidence = good
         ? (_confidence + 1 > _confidenceTarget
             ? _confidenceTarget
             : _confidence + 1)
         : (_confidence - _confidenceLoss < 0
             ? 0
             : _confidence - _confidenceLoss);
-    if (_autoCapture && _confidence >= _confidenceTarget && !_capturing) {
+    if (_autoCapture &&
+        !_filing &&
+        !_mustClear &&
+        _confidence >= _confidenceTarget &&
+        now.isAfter(_cooldownUntil) &&
+        !_capturing) {
       _confidence = 0;
       _capture();
       return;
@@ -269,23 +372,111 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     setState(() => _capturing = true);
     try {
       final file = await controller.takePicture();
-      if (_current(generation)) Navigator.of(context).pop(file.path);
-    } catch (_) {
-      if (_current(generation)) {
-        setState(() => _capturing = false);
-        HapticFeedback.mediumImpact();
+      if (_batch) {
+        if (_current(generation)) {
+          await _submit(await file.readAsBytes());
+        }
+      } else if (_current(generation)) {
+        Navigator.of(context).pop(file.path);
+        return;
       }
+    } catch (_) {
+      if (_current(generation)) HapticFeedback.mediumImpact();
+    } finally {
+      if (mounted) setState(() => _capturing = false);
     }
   }
 
+  /// Sends one capture to the scanner, then keeps the camera live.
+  Future<void> _submit(Uint8List bytes) async {
+    final config = _config;
+    if (config == null || _filing) return;
+    setState(() {
+      _filing = true;
+      _confidence = 0;
+    });
+    OmLiveSheet? sheet;
+    try {
+      sheet = await config.onSheet(bytes);
+    } catch (error, stack) {
+      unawaited(LocalDiagnostics.record(error, stack, scope: 'omr-batch'));
+    }
+    if (!mounted) return;
+    if (sheet == null) {
+      // The scanner could not read this sheet: say so quietly and let the
+      // teacher re-frame, instead of pretending something was filed.
+      setState(() {
+        _filing = false;
+        _mustClear = true;
+        _cooldownUntil = DateTime.now().add(const Duration(milliseconds: 400));
+      });
+      HapticFeedback.selectionClick();
+      return;
+    }
+    _sheets.add(sheet);
+    // A tick you can feel with the phone held at the desk, plus the click
+    // the camera shutter makes — no audio plugin, no file to ship.
+    HapticFeedback.mediumImpact();
+    SystemSound.play(SystemSoundType.click);
+    _flashTimer?.cancel();
+    _flashTimer = Timer(_flashFor, () {
+      if (mounted) setState(() => _flash = null);
+    });
+    setState(() {
+      _flash = sheet;
+      _filing = false;
+      _mustClear = true;
+      _cooldownUntil = DateTime.now().add(_cooldown);
+      _confidence = 0;
+    });
+  }
+
+  /// The toast is dismissed early when the teacher moves on, not held.
+  void _dismissFlash() {
+    _flashTimer?.cancel();
+    if (mounted) setState(() => _flash = null);
+  }
+
+  void _rescanLast() {
+    final last = _flash;
+    _dismissFlash();
+    if (last == null) return;
+    setState(() {
+      _sheets.removeWhere((s) => s.record.id == last.record.id);
+      _mustClear = false;
+      _cooldownUntil = DateTime.fromMillisecondsSinceEpoch(0);
+      _confidence = 0;
+    });
+  }
+
+  void _finish() {
+    if (_filing) return;
+    Navigator.of(context).pop(OmLiveResult(sheets: List.of(_sheets)));
+  }
+
   void _close() {
-    if (_capturing) return;
+    if (_filing) return;
+    if (_batch) {
+      Navigator.of(context).pop(OmLiveResult(sheets: List.of(_sheets)));
+      return;
+    }
     Navigator.of(context).pop();
   }
 
   void _useSystem() {
     if (_capturing) return;
+    if (_batch) {
+      _openGallery();
+      return;
+    }
     Navigator.of(context).pop('system');
+  }
+
+  void _openGallery() {
+    if (_capturing || _filing) return;
+    Navigator.of(context).pop(
+      OmLiveResult(sheets: List.of(_sheets), gallery: true),
+    );
   }
 
   @override
@@ -325,6 +516,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     _cameraGeneration++;
     _streamWatchdog?.cancel();
     _desktopSampler?.cancel();
+    _flashTimer?.cancel();
     final controller = _controller;
     _controller = null;
     if (controller != null) {
@@ -337,14 +529,14 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
   Widget build(BuildContext context) {
     final controller = _controller;
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
           fit: StackFit.expand,
           children: [
             if (_starting)
               const Center(
-                child: ActivityIndicator(size: 26, color: Colors.black),
+                child: ActivityIndicator(size: 26, color: Colors.white),
               )
             else if (_error != null)
               Center(
@@ -356,7 +548,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                       const AppIcon(
                         PhosphorIcons.cameraSlash,
                         size: 44,
-                        color: Colors.black,
+                        color: Colors.white,
                       ),
                       const SizedBox(height: 12),
                       Text(
@@ -365,8 +557,13 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                         style: const TextStyle(
                           fontSize: 14,
                           height: 1.4,
-                          color: Colors.black,
+                          color: Colors.white,
                         ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextButton(
+                        onPressed: _useSystem,
+                        child: const Text('Open gallery instead'),
                       ),
                     ],
                   ),
@@ -387,7 +584,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                 ),
               ),
             ],
-            // Top bar.
+            // Top bar: close, the paper pill, and the batch counter.
             Positioned(
               top: 8,
               left: 8,
@@ -395,105 +592,131 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
               child: Row(
                 children: [
                   _round(PhosphorIcons.x, _close),
+                  const SizedBox(width: 8),
+                  if (_batch) _pill(),
                   const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Text(
-                      'OMR live scan',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                  if (_batch && _sheets.isNotEmpty) ...[
+                    _counterPill(),
+                    const SizedBox(width: 8),
+                    _doneButton(),
+                  ] else if (!_batch)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Text(
+                        'OMR live scan',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
+            // Capture flash.
+            if (_flash != null)
+              Positioned(
+                left: 12,
+                right: 12,
+                top: 62,
+                child: _flashCard(_flash!),
+              ),
             // Bottom controls.
             if (!_starting && _error == null)
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: 18,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                bottom: 16,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    TextButton(
-                      onPressed: _useSystem,
-                      child: const Text(
-                        'System camera',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 18),
-                    GestureDetector(
-                      onTap: _capturing ? null : _capture,
-                      child: Container(
-                        width: 74,
-                        height: 74,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white,
-                        ),
-                        child: _capturing
-                            ? const Padding(
-                                padding: EdgeInsets.all(20),
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: AppColors.omr,
-                                ),
-                              )
-                            : const AppIcon(
-                                PhosphorIcons.camera,
-                                color: AppColors.omr,
-                                size: 34,
-                              ),
-                      ),
-                    ),
-                    const SizedBox(width: 18),
-                    GestureDetector(
-                      onTap: () => setState(() => _autoCapture = !_autoCapture),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 13,
-                          vertical: 11,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _autoCapture ? AppColors.omr : Colors.black54,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color:
-                                _autoCapture ? AppColors.omr : Colors.white54,
-                          ),
-                        ),
+                    if (_filing)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 10),
                         child: Text(
-                          _autoCapture ? 'Auto: ON' : 'Auto: OFF',
-                          style: const TextStyle(
+                          'Reading the sheet…',
+                          style: TextStyle(
                             color: Colors.white,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _round(
+                          PhosphorIcons.imagesDuotone,
+                          _openGallery,
+                          label: 'Gallery',
+                        ),
+                        const SizedBox(width: 14),
+                        GestureDetector(
+                          onTap: _capturing || _filing ? null : _capture,
+                          child: Container(
+                            width: 74,
+                            height: 74,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.white,
+                            ),
+                            child: _capturing || _filing
+                                ? const Padding(
+                                    padding: EdgeInsets.all(20),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: AppColors.omr,
+                                    ),
+                                  )
+                                : const AppIcon(
+                                    PhosphorIcons.camera,
+                                    color: AppColors.omr,
+                                    size: 34,
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        GestureDetector(
+                          onTap: () =>
+                              setState(() => _autoCapture = !_autoCapture),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color:
+                                  _autoCapture ? AppColors.omr : Colors.black54,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: _autoCapture
+                                    ? AppColors.omr
+                                    : Colors.white54,
+                              ),
+                            ),
+                            child: Text(
+                              _batch
+                                  ? (_autoCapture ? 'Batch: ON' : 'Batch: OFF')
+                                  : (_autoCapture ? 'Auto: ON' : 'Auto: OFF'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-              ),
-            if (_capturing)
-              const Positioned.fill(
-                child: Center(
-                  child: CircularProgressIndicator(color: Colors.white),
                 ),
               ),
           ],
@@ -502,18 +725,240 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     );
   }
 
-  Widget _round(IconData icon, VoidCallback onTap) => GestureDetector(
-        onTap: onTap,
+  /// `Physics · 30Q · Set ক` — tap to switch paper without leaving the
+  /// camera. The scanner screen owns the papers, so it supplies the text
+  /// (a listenable, so a switch updates this pill in place) and shows the
+  /// picker on top of this route.
+  Widget _pill() {
+    final config = _config!;
+    return ValueListenableBuilder<String>(
+      valueListenable: config.pill,
+      builder: (context, text, _) => GestureDetector(
+        onTap: _filing ? null : () => config.onPickPaper(context),
         child: Container(
-          width: 40,
-          height: 40,
-          decoration: const BoxDecoration(
-            color: Colors.black54,
-            shape: BoxShape.circle,
+          constraints: const BoxConstraints(maxWidth: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.62),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white24),
           ),
-          child: AppIcon(icon, color: Colors.white, size: 22),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppIcon(
+                PhosphorIcons.caretRight,
+                size: 12,
+                color: Colors.white70,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _counterPill() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.62),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Text(
+          '${_sheets.length} scanned',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       );
+
+  Widget _doneButton() => GestureDetector(
+        onTap: _finish,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: AppColors.omr,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: const Text(
+            'Done',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      );
+
+  static String rollOrDash(String roll) => roll.isEmpty ? '—' : roll;
+
+  /// The one-second payoff: the sheet's own photo with its verdicts, and
+  /// the score in words.
+  Widget _flashCard(OmLiveSheet sheet) {
+    final flagged = sheet.needsReview;
+    final accent = flagged ? const Color(0xFFE08700) : const Color(0xFF12A150);
+    final total = sheet.record.total;
+    return GestureDetector(
+      onTap: _dismissFlash,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.78),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: accent, width: 1.4),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox(
+                width: 46,
+                height: 60,
+                child: sheet.overlay == null
+                    ? Container(
+                        color: Colors.white12,
+                        child: const AppIcon(
+                          PhosphorIcons.fileText,
+                          size: 20,
+                          color: Colors.white70,
+                        ),
+                      )
+                    : Image.memory(
+                        sheet.overlay!,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                      ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Roll ${rollOrDash(sheet.record.roll)}'
+                    ' · ${sheet.record.score}/$total '
+                    '${flagged ? '!' : '✓'}',
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  if (sheet.note != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        sheet.note!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  GestureDetector(
+                    onTap: _rescanLast,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white12,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Text(
+                        'Rescan',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _round(IconData icon, VoidCallback onTap, {String? label}) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 40,
+          padding: EdgeInsets.symmetric(horizontal: label == null ? 0 : 12),
+          width: label == null ? 40 : null,
+          decoration: const BoxDecoration(
+            color: Colors.black54,
+            shape: BoxShape.rectangle,
+            borderRadius: BorderRadius.all(Radius.circular(20)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AppIcon(icon, color: Colors.white, size: 21),
+              if (label != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+}
+
+/// What the camera hands back to the scanner screen.
+class OmLiveResult {
+  /// Every sheet filed during the sitting, in scan order.
+  final List<OmLiveSheet> sheets;
+
+  /// True when the teacher asked for a gallery import instead of the
+  /// camera — the scanner screen opens the picker and stays in the batch.
+  final bool gallery;
+
+  /// True when the teacher asked to go back to the answer key.
+  final bool editKey;
+
+  const OmLiveResult({
+    this.sheets = const [],
+    this.gallery = false,
+    this.editKey = false,
+  });
 }
 
 /// Draws the dimmed area outside the centred A4 guide, the guide frame with

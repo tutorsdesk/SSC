@@ -411,7 +411,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                   PhosphorIcons.scan,
                   'OMR scanner',
                   onTap: () => _openPremium(
-                    const OMrScannerScreen(),
+                    const OMrScannerScreen(autoScan: true),
                     PremiumFeature.omrScanner,
                   ),
                 ),
@@ -598,7 +598,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
         label: 'OMR Scanner',
         locked: !SubscriptionState.instance.canUse(PremiumFeature.omrScanner),
         onTap: () => _openPremium(
-          const OMrScannerScreen(),
+          const OMrScannerScreen(autoScan: true),
           PremiumFeature.omrScanner,
         ),
       ),
@@ -1012,7 +1012,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
                       PremiumFeature.omrScanner,
                     ),
                     onTap: () => _openPremium(
-                      const OMrScannerScreen(),
+                      const OMrScannerScreen(autoScan: true),
                       PremiumFeature.omrScanner,
                     ),
                   ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -12,7 +13,9 @@ import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart
 import 'package:image_picker/image_picker.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
+import '../services/omr/omr_batch.dart';
 import '../services/omr/omr_geometry.dart';
+import '../services/omr/omr_qr.dart';
 import '../services/omr/omr_scanner.dart';
 import '../services/omr/omr_store.dart';
 import 'omr_analytics_screen.dart';
@@ -45,11 +48,20 @@ class OMrScannerScreen extends StatefulWidget {
   /// Subject name, pre-filled when the scanner is opened from a saved paper.
   final String initialSubject;
 
+  /// Open straight on the camera with the paper used last time.
+  ///
+  /// This is what the home screen's "Scan OMR" wants: a tutor marking a
+  /// stack of sheets should never have to walk through a setup form to get
+  /// to the shutter. When no paper or key has been saved yet, the setup
+  /// screen is exactly the right first stop, so it is shown instead.
+  final bool autoScan;
+
   const OMrScannerScreen({
     super.key,
     this.initialKey,
     this.paperTitle = '',
     this.initialSubject = '',
+    this.autoScan = false,
   });
 
   @override
@@ -114,6 +126,32 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   /// Overlays for _batchDone (parallel list — same index, may be null).
   List<Uint8List?> _batchDoneOverlays = const [];
 
+  // ── camera-first sitting (the batch that runs on the live screen) ──
+  /// The paper and key the camera is grading against, echoed into the pill
+  /// under the preview and updated whenever it changes.
+  final ValueNotifier<String> _pillText = ValueNotifier<String>('');
+
+  /// Saved-paper id of the current paper ('' when the sheet was printed
+  /// from a title or nothing is saved).
+  String _paperId = '';
+
+  /// Set code of the current paper ('ক' … 'ঘ', '' when none) — the sheet's
+  /// QR carries the same letter, so a mismatch is visible immediately.
+  String _setCode = '';
+
+  /// Batch mode is on by default whenever a paper and key are loaded.
+  bool _autoBatch = true;
+
+  /// The sitting being filled: paper, key and every sheet scanned so far.
+  OmBatchSession? _session;
+
+  /// Each sheet's scan result and photo, kept for the session only, so a
+  /// flagged sheet can be re-opened in the tap-to-correct editor with its
+  /// bubbles drawn — the stored record is not enough for that.
+  final Map<String, OmScanResult> _liveResults = {};
+  final Map<String, Uint8List> _livePhotos = {};
+  final Map<String, Uint8List> _liveOverlays = {};
+
   @override
   void initState() {
     super.initState();
@@ -144,8 +182,55 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         return;
       }
       setState(() => _accessChecked = true);
+      unawaited(_bootForCamera());
     });
   }
+
+  /// Restores the paper used last time and, when the screen was opened from
+  /// "Scan OMR", goes straight to the camera with it.
+  Future<void> _bootForCamera() async {
+    // A screen opened *for a paper* (the paper library passes its key)
+    // keeps that paper: only the plain "Scan OMR" entry restores last time's.
+    if (widget.initialKey != null) {
+      _refreshPill();
+      return;
+    }
+    final last = await OmrStore.loadLastScan(decode: OmLastScan.fromJson);
+    if (!mounted) return;
+    if (last != null && last.usable) {
+      _applyLastScan(last);
+      if (widget.autoScan) await _startBatch();
+    } else {
+      _refreshPill();
+    }
+  }
+
+  void _applyLastScan(OmLastScan last) {
+    setState(() {
+      _total = last.total;
+      _key = List<int>.of(last.key);
+      if (last.paperTitle.trim().isNotEmpty) _titleCtrl.text = last.paperTitle;
+      _subjectCtrl.text = last.subject;
+      _paperId = last.paperId;
+      _setCode = last.setCode;
+      _autoBatch = last.batchMode;
+    });
+    _refreshPill();
+  }
+
+  /// The pill text and the stored "open with this next time" state.
+  OmLastScan _lastScanConfig() => OmLastScan(
+        paperId: _paperId,
+        paperTitle: _titleCtrl.text.trim(),
+        subject: _subjectCtrl.text.trim(),
+        setCode: _setCode,
+        total: _total,
+        key: List<int>.of(_key),
+        batchMode: _autoBatch,
+        savedAt: DateTime.now(),
+      );
+
+  void _refreshPill() => _pillText.value = _lastScanConfig().pill;
 
   bool get _isDesktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
@@ -160,6 +245,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
 
   @override
   void dispose() {
+    _pillText.dispose();
     _titleCtrl.dispose();
     _subjectCtrl.dispose();
     super.dispose();
@@ -637,6 +723,21 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         correctedIndices: res.correctedIndices,
         key: List.of(_key),
         durationMs: _scanMs ?? 0,
+        // What the review queue needs to find this sheet again: the
+        // questions the reader flagged and the panels it could not read.
+        reviewIndices: [
+          for (var i = 0; i < g.needsReview.length; i++)
+            if (g.needsReview[i]) i,
+        ],
+        unclearBits: OmSheetFlags.bitsFor(
+          roll: res.roll,
+          registration: res.registration,
+          subjectCode: AppSettings.omrPrefill ? res.subjectCode : '',
+          setCode: AppSettings.omrPrefill && res.setCode >= 0
+              ? _letters[res.setCode]
+              : '—',
+          prefill: AppSettings.omrPrefill,
+        ),
       );
 
   /// Draws the verdict on top of the photo: each marked bubble gets a
@@ -1078,6 +1179,451 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       if (mounted) await _problem('Could not save this review', '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+
+  // ═══════════════ camera-first batch sitting ═══════════════
+
+  OmBatchSession _newSession() => OmBatchSession(
+        id: OmBatchSession.newId(),
+        startedAt: DateTime.now(),
+        paperId: _paperId,
+        paperTitle: _titleCtrl.text.trim(),
+        subject: _subjectCtrl.text.trim(),
+        setCode: _setCode,
+        total: _total,
+        key: List<int>.of(_key),
+        records: const [],
+      );
+
+  /// Opens the camera on the current paper and stays there until the
+  /// teacher is done. Sheets arrive one at a time through [_liveFileSheet].
+  Future<void> _startBatch() async {
+    if (!await _canUseScanner()) return;
+    if (_key.any((k) => k < 0)) {
+      await _problem(
+        'Answer key incomplete',
+        'Complete the answer key first — or tap "Use saved paper".',
+      );
+      return;
+    }
+    if (!mounted) return;
+    await OmrStore.saveLastScan(_lastScanConfig().toJson());
+    _session ??= _newSession();
+    _refreshPill();
+    setState(() => _batchMode = true);
+    final result = await Navigator.of(context).push<Object?>(
+      MaterialPageRoute(
+        builder: (_) => OmLiveScanScreen(
+          config: OmLiveScanConfig(
+            pill: _pillText,
+            batchMode: _autoBatch,
+            onSheet: _liveFileSheet,
+            onPickPaper: _showPaperPicker,
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    var gallery = false;
+    var edit = false;
+    if (result is OmLiveResult) {
+      gallery = result.gallery;
+      edit = result.editKey;
+    } else if (result is String) {
+      gallery = result == 'gallery';
+      edit = result == 'system';
+    }
+    if (edit) {
+      setState(() => _batchMode = false);
+      return;
+    }
+    if (gallery) await _importGalleryIntoSession();
+    if (!mounted) return;
+    final session = _session;
+    if (session == null || session.records.isEmpty) {
+      setState(() => _batchMode = false);
+      return;
+    }
+    await _openBatchReview(session);
+  }
+
+  /// Scans one captured sheet, files it and hands it back to the camera for
+  /// the toast. Returning null means "not readable" and the camera simply
+  /// re-arms.
+  Future<OmLiveSheet?> _liveFileSheet(Uint8List bytes) async {
+    OmScanResult res;
+    try {
+      res = await compute(omrScanIsolateEntry, OmScanRequest(bytes, _total));
+    } on OmDecodeException {
+      res = await OMrScanner.scan(bytes, total: _total);
+    }
+    if (!res.ok) return null;
+
+    // The sheet's own QR says which paper this is. A stack from a different
+    // paper is worth a word, and the first sheet of a sitting may switch
+    // the scanner over to it (question count included) before anything has
+    // been filed under the old key.
+    var note = <String>[];
+    final qr = res.qr;
+    if (qr != null) {
+      final matches = qr.matchesPaper(
+        paperId: _paperId,
+        title: _titleCtrl.text.trim(),
+        total: _total,
+        setCode: _setCode,
+      );
+      if (!matches) {
+        final paper = await _paperForQr(qr);
+        final empty = _session?.records.isEmpty ?? true;
+        if (paper != null && empty) {
+          await _applyPaper(paper);
+          note.add('Paper: ${paper.title}');
+          if (qr.total != _total) {
+            res = await _rescanWith(bytes, _total);
+            if (!res.ok) return null;
+          }
+        } else if (paper != null) {
+          note.add('Different paper: ${paper.title}');
+        } else {
+          note.add('Unrecognised paper · ${qr.total}Q');
+        }
+      }
+    }
+
+    final graded = OMrScanner.grade(res, _key);
+    final overlay = await _buildOverlay(res, graded, photoBytes: bytes);
+    final record = _recordOf(res, graded);
+    await OmrStore.addRecord(record);
+    _session = (_session ?? _newSession()).withRecord(record);
+    await OmrStore.saveSession(_session!.toJson());
+    _liveResults[record.id] = res;
+    _livePhotos[record.id] = bytes;
+    if (overlay != null) _liveOverlays[record.id] = overlay;
+    if (mounted) setState(() => _history = [record, ..._history]);
+    final flagged = OmSheetFlags.needsReview(
+      record,
+      prefill: AppSettings.omrPrefill,
+    );
+    if (flagged && note.isEmpty) {
+      final labels = OmSheetFlags.panelLabels(
+        record,
+        prefill: AppSettings.omrPrefill,
+      );
+      note.add(
+        labels.isEmpty
+            ? '${record.reviewIndices.length} question(s) to check'
+            : labels.join(' · '),
+      );
+    }
+    return OmLiveSheet(
+      record: record,
+      overlay: overlay,
+      note: note.isEmpty ? null : note.join(' · '),
+      needsReview: flagged,
+    );
+  }
+
+  Future<OmScanResult> _rescanWith(Uint8List bytes, int total) async {
+    try {
+      return await compute(omrScanIsolateEntry, OmScanRequest(bytes, total));
+    } on OmDecodeException {
+      return OMrScanner.scan(bytes, total: total);
+    }
+  }
+
+  /// The saved paper a decoded QR belongs to, if this device has it.
+  Future<SavedPaper?> _paperForQr(OmQrPayload qr) async {
+    final id = qr.paperId;
+    if (id != null) {
+      final direct = await PaperLibrary.savedPaper(id);
+      if (direct != null && direct.key.isNotEmpty) return direct;
+    }
+    final papers = await PaperLibrary.loadSavedPapers();
+    for (final paper in papers) {
+      if (paper.key.isEmpty) continue;
+      if (qr.matchesPaper(
+        paperId: paper.id,
+        title: paper.title,
+        total: paper.total,
+        setCode: paper.setCode,
+      )) {
+        return paper;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _applyPaper(SavedPaper paper) async {
+    if (!mounted) return;
+    setState(() {
+      _paperId = paper.id;
+      _titleCtrl.text = paper.title;
+      _subjectCtrl.text = paper.subject;
+      _setCode = paper.setCode;
+      _total = paper.total;
+      _key = paper.key.length == paper.total
+          ? List<int>.of(paper.key)
+          : List<int>.filled(paper.total, -1);
+      _step = 1;
+    });
+    _refreshPill();
+    await OmrStore.saveLastScan(_lastScanConfig().toJson());
+  }
+
+  /// The lightweight paper switcher behind the pill: saved papers, the last
+  /// key draft, or the way out to the full setup screen.
+  Future<void> _showPaperPicker(BuildContext context) async {
+    final papers = await PaperLibrary.loadSavedPapers();
+    final draft = await OmrStore.loadKeyDraft();
+    if (!context.mounted) return;
+    final choice = await showModalBottomSheet<Object>(
+      context: context,
+      backgroundColor: Colors.white,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          children: [
+            const Text(
+              'Switch paper',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Every sheet is graded with the key of the paper you pick.',
+              style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
+            ),
+            const SizedBox(height: 8),
+            if (papers.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  'No saved papers with an answer key yet.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+              ),
+            for (final paper in papers)
+              if (paper.key.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: _paperId == paper.id
+                      ? const AppIcon(
+                          PhosphorIcons.checkCircle,
+                          color: AppTheme.success,
+                          size: 20,
+                        )
+                      : const AppIcon(PhosphorIcons.fileText, size: 20),
+                  title: Text(
+                    paper.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${paper.total}Q · ${paper.subject}'
+                    '${paper.setCode.isEmpty ? '' : ' · Set ${paper.setCode}'}',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onTap: () => Navigator.of(c).pop(paper),
+                ),
+            if (draft != null && draft.key.any((k) => k >= 0)) ...[
+              const Divider(height: 18),
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const AppIcon(PhosphorIcons.clockCounterClockwise),
+                title: Text(
+                  draft.paperTitle.trim().isEmpty
+                      ? 'Last key draft'
+                      : draft.paperTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  '${draft.total} questions',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onTap: () => Navigator.of(c).pop(draft),
+              ),
+            ],
+            const Divider(height: 18),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const AppIcon(PhosphorIcons.pencilSimple),
+              title: const Text(
+                'Answer key & papers…',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text(
+                'Leave the camera and edit the key',
+                style: TextStyle(fontSize: 11.5),
+              ),
+              onTap: () => Navigator.of(c).pop('edit'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (choice is SavedPaper) {
+      await _applyPaper(choice);
+    } else if (choice is OmKeyDraft) {
+      setState(() {
+        _total = choice.total;
+        _key = List<int>.filled(choice.total, -1);
+        for (var i = 0; i < choice.total && i < choice.key.length; i++) {
+          _key[i] = choice.key[i];
+        }
+        if (choice.paperTitle.trim().isNotEmpty) {
+          _titleCtrl.text = choice.paperTitle;
+        }
+        _paperId = '';
+        _setCode = '';
+      });
+      _refreshPill();
+    } else if (choice == 'edit') {
+      if (!mounted) return;
+      setState(() {
+        _batchMode = false;
+        _step = 0;
+      });
+      Navigator.of(this.context).pop(const OmLiveResult(editKey: true));
+    }
+  }
+
+  /// Gallery import while the batch is running: the same scan-and-file path
+  /// as the camera, without the per-sheet review dialog.
+  Future<void> _importGalleryIntoSession() async {
+    final picked = await ImagePicker().pickMultiImage(
+      imageQuality: 90,
+      maxWidth: 4096,
+    );
+    if (picked.isEmpty || !mounted) return;
+    setState(() {
+      _busy = true;
+      _batchProgress = 'Reading 0/${picked.length}…';
+    });
+    var done = 0;
+    for (final file in picked) {
+      if (!mounted) return;
+      setState(() => _batchProgress =
+          'Reading ${done + 1}/${picked.length}…');
+      try {
+        final sheet = await _liveFileSheet(await file.readAsBytes());
+        if (sheet != null) done++;
+      } catch (_) {
+        // One unreadable photo must not stop the import.
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _batchProgress = null;
+    });
+    final session = _session;
+    if (session != null && session.records.isNotEmpty) {
+      await _openBatchReview(session);
+    }
+  }
+
+  /// Done: the class list, with the flagged sheets first in the queue.
+  Future<void> _openBatchReview(OmBatchSession session) async {
+    final updated = await Navigator.of(context).push<List<OmScanRecord>>(
+      MaterialPageRoute(
+        builder: (_) => OmBatchReviewScreen(
+          session: session,
+          overlays: Map<String, Uint8List>.of(_liveOverlays),
+          onFix: _fixFromReview,
+          onAnalytics: _openAnalytics,
+          onShare: (records) => _shareClassList(records),
+        ),
+      ),
+    );
+    if (!mounted || updated == null) return;
+    var merged = session;
+    for (final record in updated) {
+      merged = merged.withRecord(record);
+    }
+    _session = merged;
+    await OmrStore.saveSession(merged.toJson());
+    if (mounted) await _loadHistory();
+  }
+
+  /// Re-opens one flagged sheet in the tap-to-correct editor and files the
+  /// correction. Clean sheets are never opened this way.
+  Future<OmScanRecord?> _fixFromReview(OmScanRecord record) async {
+    final result = _liveResults[record.id];
+    if (result == null) return null;
+    final fixed = await reviewOmrSheet(
+      context,
+      result,
+      title: 'Roll ${record.roll.isEmpty ? '—' : record.roll}',
+    );
+    if (fixed == null || !mounted) return null;
+    final graded = OMrScanner.grade(fixed, _key);
+    final overlay = await _buildOverlay(
+      fixed,
+      graded,
+      photoBytes: _livePhotos[record.id],
+    );
+    _liveResults[record.id] = fixed;
+    if (overlay != null) _liveOverlays[record.id] = overlay;
+    final corrected = _recordOf(fixed, graded, id: record.id);
+    await OmrStore.addRecord(corrected);
+    final session = _session;
+    if (session != null) {
+      _session = session.withRecord(corrected);
+      await OmrStore.saveSession(_session!.toJson());
+    }
+    if (mounted) await _loadHistory();
+    return corrected;
+  }
+
+  Future<void> _openAnalytics() async {
+    if (!await SubscriptionGuard.require(
+      context,
+      PremiumFeature.omrScanner,
+    )) {
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const OMrAnalyticsScreen()),
+    );
+  }
+
+  /// Export / share: the class list as a one-page PDF, through the same
+  /// print stack the scorecard uses (so Windows and Android both work).
+  Future<void> _shareClassList(List<OmScanRecord> records) async {
+    try {
+      await PaperPdf.shareOmrClassList(
+        title: _titleCtrl.text.trim().isEmpty
+            ? (AppSettings.defaultName.isNotEmpty
+                ? AppSettings.defaultName
+                : 'OMR Test')
+            : _titleCtrl.text.trim(),
+        subject: _subjectCtrl.text.trim(),
+        setCode: _setCode,
+        total: _total,
+        records: records,
+        prefill: AppSettings.omrPrefill,
+      );
+    } catch (e) {
+      if (mounted) {
+        await showProblemDialog(context, title: 'Export error', message: '$e');
+      }
     }
   }
 
@@ -2191,15 +2737,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     );
     if (mode == 'gallery') {
       await _runBatchGallery();
-    } else if (mode == 'camera' && mounted) {
-      setState(() {
-        _batchMode = true;
-        _batch = [];
-        _batchOverlays = [];
-        _batchDone = null;
-        _batchDoneOverlays = const [];
-      });
-      _snack('Batch mode on — scan each student, then tap Finish batch.');
+    } else if (mode == 'camera') {
+      await _startBatch();
     }
   }
 

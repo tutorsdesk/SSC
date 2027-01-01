@@ -1,9 +1,12 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
+import '../services/app_settings.dart';
 import '../services/app_style.dart';
+import '../services/omr/omr_batch.dart';
 import '../services/omr/omr_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_card.dart';
@@ -438,6 +441,414 @@ class _OMrAnalyticsScreenState extends State<OMrAnalyticsScreen> {
               style: const TextStyle(fontSize: 10.5, color: AppTheme.muted),
             ),
           ],
+        ),
+      );
+}
+
+/// The end of a batch: the class at a glance, and only the exceptions in
+/// the way.
+///
+/// Forty sheets produce maybe three that a teacher must look at. This screen
+/// is built around that ratio: the summary answers "how did the class do",
+/// the list is sortable so a roll can be found or a leaderboard read, and
+/// the one prominent action walks through *only* the flagged sheets using
+/// the same tap-to-correct editor as a single scan. A clean sheet is never
+/// opened.
+class OmBatchReviewScreen extends StatefulWidget {
+  final OmBatchSession session;
+
+  /// Overlay thumbnails per record id (missing for a sheet whose overlay
+  /// could not be drawn).
+  final Map<String, Uint8List> overlays;
+
+  /// Opens one sheet in the correct editor and returns the filed record, or
+  /// null when the teacher backed out without changing anything.
+  final Future<OmScanRecord?> Function(OmScanRecord record) onFix;
+
+  /// Class analytics for the whole history.
+  final Future<void> Function() onAnalytics;
+
+  /// Export / share the list.
+  final Future<void> Function(List<OmScanRecord> records) onShare;
+
+  const OmBatchReviewScreen({
+    super.key,
+    required this.session,
+    this.overlays = const {},
+    required this.onFix,
+    required this.onAnalytics,
+    required this.onShare,
+  });
+
+  @override
+  State<OmBatchReviewScreen> createState() => _OmBatchReviewScreenState();
+}
+
+class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
+  late List<OmScanRecord> _records = List<OmScanRecord>.of(
+    widget.session.records,
+  );
+  OmBatchSort _sort = OmBatchSort.roll;
+  bool _stepping = false;
+
+  bool get _prefill => AppSettings.omrPrefill;
+
+  OmBatchSummary get _summary =>
+      OmBatchSummary.of(_records, prefill: _prefill);
+
+  List<OmScanRecord> get _flagged =>
+      flaggedRecords(_records, prefill: _prefill, by: _sort);
+
+  List<OmScanRecord> get _visible =>
+      sortRecords(_records, _sort, prefill: _prefill);
+
+  Future<void> _fixOne(OmScanRecord record) async {
+    if (_stepping) return;
+    final fixed = await widget.onFix(record);
+    if (fixed == null || !mounted) return;
+    final at = _records.indexWhere((r) => r.id == fixed.id);
+    if (at < 0) return;
+    setState(() => _records[at] = fixed);
+  }
+
+  /// Walks the flagged sheets one after another; a cancel stops the queue
+  /// where it is, so a teacher can stop after the first sheet.
+  Future<void> _stepFlagged() async {
+    if (_stepping) return;
+    setState(() => _stepping = true);
+    try {
+      var queue = _flagged;
+      var index = 0;
+      while (index < queue.length && mounted) {
+        final fixed = await widget.onFix(queue[index]);
+        if (fixed == null || !mounted) break;
+        final at = _records.indexWhere((r) => r.id == fixed.id);
+        if (at >= 0) setState(() => _records[at] = fixed);
+        queue = _flagged;
+        if (queue.isEmpty) break;
+        final next = queue.indexWhere((r) => r.id == fixed.id);
+        index = next < 0 ? 0 : next + 1;
+      }
+    } finally {
+      if (mounted) setState(() => _stepping = false);
+    }
+  }
+
+  void _finish() => Navigator.of(context).pop(_records);
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _summary;
+    final flagged = _flagged;
+    final rows = _visible;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Class summary'),
+        actions: [
+          IconButton(
+            tooltip: 'Export / share',
+            onPressed: _records.isEmpty
+                ? null
+                : () async => widget.onShare(List.of(_records)),
+            icon: const AppIcon(PhosphorIcons.fileText),
+          ),
+          IconButton(
+            tooltip: 'Analytics',
+            onPressed: () async => widget.onAnalytics(),
+            icon: const AppDuotoneIcon(PhosphorIcons.chartBarDuotone),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          children: [
+            _summaryCard(summary, flagged.length),
+            const SizedBox(height: 12),
+            _sortRow(),
+            const SizedBox(height: 6),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(
+                  child: Text(
+                    'No sheets in this sitting.',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+              ),
+            for (final record in rows) _sheetRow(record),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _finish,
+                icon: const AppIcon(
+                  PhosphorIcons.checkCircle,
+                  color: AppColors.onColor,
+                  size: 18,
+                ),
+                label: Text('Done · ${_records.length} sheets'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _summaryCard(OmBatchSummary summary, int flagged) {
+    return GlassCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.session.paperTitle.trim().isEmpty
+                ? 'This sitting'
+                : widget.session.paperTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            [
+              '${widget.session.total}Q',
+              if (widget.session.setCode.isNotEmpty)
+                'Set ${widget.session.setCode}',
+              if (widget.session.subject.isNotEmpty) widget.session.subject,
+            ].join(' · '),
+            style: const TextStyle(fontSize: 11.5, color: AppTheme.muted),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _stat('${summary.count}', 'scanned'),
+              _stat('${summary.averagePercent.round()}%', 'average'),
+              _stat('${summary.bestPercent.round()}%', 'highest'),
+              _stat('${summary.worstPercent.round()}%', 'lowest'),
+            ],
+          ),
+          if (flagged > 0) ...[
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _stepping ? null : _stepFlagged,
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.warning,
+                  foregroundColor: AppColors.onColor,
+                ),
+                icon: _stepping
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.onColor,
+                        ),
+                      )
+                    : const AppIcon(
+                        PhosphorIcons.caretRight,
+                        size: 17,
+                        color: AppColors.onColor,
+                      ),
+                label: Text('Review $flagged unclear'),
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const AppIcon(
+                  PhosphorIcons.checkCircle,
+                  size: 16,
+                  color: AppTheme.success,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Every sheet reads cleanly.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.success,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(String value, String label) => Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              value,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 10.5, color: AppTheme.muted),
+            ),
+          ],
+        ),
+      );
+
+  Widget _sortRow() {
+    Widget chip(String label, OmBatchSort sort) {
+      final on = _sort == sort;
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: GestureDetector(
+          onTap: () => setState(() => _sort = sort),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: on ? AppColors.omr : Colors.transparent,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: on ? AppColors.omr : AppTheme.muted.withOpacity(.4),
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: on ? AppColors.onColor : AppTheme.muted,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        chip('Roll', OmBatchSort.roll),
+        chip('Score', OmBatchSort.score),
+        chip('Needs review', OmBatchSort.review),
+      ],
+    );
+  }
+
+  Widget _sheetRow(OmScanRecord record) {
+    final flagged = OmSheetFlags.needsReview(record, prefill: _prefill);
+    final labels = OmSheetFlags.panelLabels(record, prefill: _prefill);
+    final percent =
+        record.total == 0 ? 0 : (record.score * 100 / record.total).round();
+    final overlay = widget.overlays[record.id];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        onTap: _stepping ? null : () => _fixOne(record),
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: flagged
+                  ? AppTheme.warning.withOpacity(.55)
+                  : Colors.black.withOpacity(.06),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (overlay != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 34,
+                    height: 44,
+                    child: Image.memory(overlay, fit: BoxFit.cover),
+                  ),
+                )
+              else
+                const SizedBox(width: 0),
+              if (overlay != null) const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          record.roll.isEmpty
+                              ? 'Roll —'
+                              : 'Roll ${record.roll}',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${record.score}/${record.total} · $percent%',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (flagged)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final label in labels)
+                              _badge(label),
+                            if (record.reviewIndices.isNotEmpty)
+                              _badge(_questionList(record.reviewIndices)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const AppIcon(
+                PhosphorIcons.caretRight,
+                size: 14,
+                color: AppTheme.muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _questionList(List<int> indices) {
+    final shown = indices.take(6).map((i) => i + 1).join(', ');
+    return indices.length > 6
+        ? 'Q $shown +${indices.length - 6}'
+        : 'Q $shown';
+  }
+
+  Widget _badge(String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: AppTheme.warning.withOpacity(.14),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.warning,
+          ),
         ),
       );
 }

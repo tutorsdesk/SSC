@@ -29,19 +29,32 @@ class OmSheetFlags {
   static int bitsOf(
     OmScanRecord record, {
     required bool prefill,
+  }) =>
+      bitsFor(
+        roll: record.roll,
+        registration: record.registration,
+        subjectCode: record.subjectCode,
+        setCode: record.setCode,
+        prefill: prefill,
+      );
+
+  /// The same computation for a sheet that is not a record yet — the
+  /// scanner knows its reads before it builds the record.
+  static int bitsFor({
+    required String roll,
+    required String registration,
+    required String subjectCode,
+    required String setCode,
+    required bool prefill,
   }) {
     var bits = 0;
-    if (record.roll.isEmpty || record.roll.contains('?')) bits |= rollBit;
-    if (record.registration.isEmpty || record.registration.contains('?')) {
+    if (roll.isEmpty || roll.contains('?')) bits |= rollBit;
+    if (registration.isEmpty || registration.contains('?')) {
       bits |= registrationBit;
     }
     if (prefill) {
-      if (record.subjectCode.isEmpty || record.subjectCode.contains('?')) {
-        bits |= subjectBit;
-      }
-      if (record.setCode.isEmpty ||
-          record.setCode == '—' ||
-          record.setCode.contains('?')) {
+      if (subjectCode.isEmpty || subjectCode.contains('?')) bits |= subjectBit;
+      if (setCode.isEmpty || setCode == '—' || setCode.contains('?')) {
         bits |= setBit;
       }
     }

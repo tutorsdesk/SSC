@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 import 'package:tutors_desk/services/omr/omr_geometry.dart';
+import 'package:tutors_desk/services/omr/omr_qr.dart';
 import 'package:tutors_desk/services/omr/omr_scanner.dart';
 
 // ════════════════════════════════════════════════════════════════════
@@ -211,6 +212,29 @@ img.Image _sheet({
       _glyph(im, x, y, 60);
     }
   }
+
+  // The printed QR identity block, in the same place paper_pdf puts it. It
+  // must neither upset the four-corner fit nor the orientation probes — and
+  // the scan must hand it back decoded.
+  final qr = OmQrMatrix.encode(
+    OmQrPayload.forTitle('OMR smoke', total: total, setIndex: setOption).text,
+  );
+  if (qr != null) {
+    final module = OmQrLayout.size / qr.size;
+    for (var row = 0; row < qr.size; row++) {
+      for (var col = 0; col < qr.size; col++) {
+        if (!qr.modules[row][col]) continue;
+        _rect(
+          im,
+          (OmQrLayout.pageRect.left + col * module).round(),
+          (OmQrLayout.pageRect.top + row * module).round(),
+          module.ceil(),
+          module.ceil(),
+          20,
+        );
+      }
+    }
+  }
   return im;
 }
 
@@ -328,6 +352,16 @@ void main() {
     // 4. Every identity readout is valid.
     expect(res.roll, '004521');
     expect(res.registration, '0034567891');
+
+    // 4b. The QR block in the header decoded, and it names this sheet.
+    final qr = res.qr;
+    expect(qr, isNotNull, reason: 'QR block: ${res.debug?['qr']}');
+    expect(qr!.total, total);
+    expect(qr.setIndex, 3);
+    expect(
+      qr.token,
+      OmQrPayload.forTitle('OMR smoke', total: total, setIndex: 3).token,
+    );
     expect(res.subjectCode, '208');
     expect(res.setCode, 3);
 
