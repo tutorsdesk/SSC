@@ -16,10 +16,13 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import '../services/omr/omr_batch.dart';
 import '../services/omr/omr_geometry.dart';
 import '../services/omr/omr_qr.dart';
+import '../services/omr/omr_roster.dart';
 import '../services/omr/omr_scanner.dart';
 import '../services/omr/omr_store.dart';
 import 'omr_analytics_screen.dart';
+import 'omr_exam_history_screen.dart';
 import 'omr_live_scan_screen.dart';
+import 'omr_roster_sheet.dart';
 import '../services/app_settings.dart';
 import '../services/app_version.dart';
 import '../services/app_style.dart';
@@ -145,6 +148,9 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   /// The sitting being filled: paper, key and every sheet scanned so far.
   OmBatchSession? _session;
 
+  /// The class roster the sitting is graded against, when one is linked.
+  OmRoster? _roster;
+
   /// Each sheet's scan result and photo, kept for the session only, so a
   /// flagged sheet can be re-opened in the tap-to-correct editor with its
   /// bubbles drawn — the stored record is not enough for that.
@@ -193,16 +199,68 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     // keeps that paper: only the plain "Scan OMR" entry restores last time's.
     if (widget.initialKey != null) {
       _refreshPill();
+      await _bootRoster();
       return;
     }
     final last = await OmrStore.loadLastScan(decode: OmLastScan.fromJson);
     if (!mounted) return;
     if (last != null && last.usable) {
       _applyLastScan(last);
+      await _bootRoster();
       if (widget.autoScan) await _startBatch();
     } else {
       _refreshPill();
+      await _bootRoster();
     }
+  }
+
+  /// The roster to grade names against: the sitting's own batch, or the one
+  /// used last — a teacher who set up "HSC 27" yesterday wants the toast to
+  /// say the student's name today without doing it again.
+  Future<void> _bootRoster() async {
+    final batch = _session?.batchName ?? '';
+    final name = batch.trim().isNotEmpty
+        ? batch.trim()
+        : await OmrStore.loadLastRosterName();
+    if (name == null || name.trim().isEmpty) {
+      if (mounted && _roster != null) setState(() => _roster = null);
+      return;
+    }
+    final json = await OmrStore.loadRoster(name);
+    if (!mounted) return;
+    final roster = json == null ? null : OmRoster.fromJson(json);
+    setState(() => _roster = roster == null || roster.isEmpty ? null : roster);
+  }
+
+  /// Links, edits or unlinks the sitting's roster. The live camera reads the
+  /// names straight off [_roster], so a link made mid-sitting shows up in
+  /// the very next toast.
+  void _linkRoster(OmRoster? roster) {
+    setState(() => _roster = roster);
+    final name = roster?.batchName ?? '';
+    final session = _session;
+    if (session != null) {
+      _session = session.withBatchName(name);
+      unawaited(OmrStore.saveSession(_session!.toJson()));
+    }
+    unawaited(OmrStore.saveLastRosterName(name));
+  }
+
+  /// The roster editor, opened from the hub rather than from a summary.
+  Future<void> _editRoster() async {
+    final roster = await showOmRosterEditor(
+      context,
+      batchName: _roster?.batchName ?? _session?.batchName ?? '',
+    );
+    if (roster == null || !mounted) return;
+    _linkRoster(roster);
+  }
+
+  /// Exam history from the hub, with the same summary every finished sitting
+  /// gets.
+  Future<void> _openExamHistory() async {
+    await openOmExamHistory(context, onOpen: openOmArchivedExam);
+    if (mounted) await _bootRoster();
   }
 
   void _applyLastScan(OmLastScan last) {
@@ -1194,6 +1252,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         total: _total,
         key: List<int>.of(_key),
         records: const [],
+        batchName: _roster?.batchName ?? '',
       );
 
   /// Opens the camera on the current paper and stays there until the
@@ -1321,6 +1380,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       overlay: overlay,
       note: note.isEmpty ? null : note.join(' · '),
       needsReview: flagged,
+      studentName: _roster?.nameFor(record.roll),
     );
   }
 
@@ -1497,6 +1557,29 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
+              leading: const AppDuotoneIcon(
+                PhosphorIcons.usersThreeDuotone,
+              ),
+              title: Text(
+                _roster == null
+                    ? 'Link class roster…'
+                    : 'Roster · ${_roster!.batchName}',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              subtitle: Text(
+                _roster == null
+                    ? 'Show names and absentees'
+                    : '${_roster!.length} students · names and absentees',
+                style: const TextStyle(fontSize: 11.5),
+              ),
+              onTap: () => Navigator.of(c).pop('roster'),
+            ),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
               leading: const AppIcon(PhosphorIcons.pencilSimple),
               title: const Text(
                 'Answer key & papers…',
@@ -1536,6 +1619,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _setCode = '';
       });
       _refreshPill();
+    } else if (choice == 'roster') {
+      await _editRoster();
     } else if (choice == 'edit') {
       if (!mounted) return;
       setState(() {
@@ -1587,19 +1672,26 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         builder: (_) => OmBatchReviewScreen(
           session: session,
           overlays: Map<String, Uint8List>.of(_liveOverlays),
+          roster: _roster,
           onFix: _fixFromReview,
+          onRosterLinked: _linkRoster,
           onAnalytics: _openAnalytics,
           onShare: (records) => _shareClassList(records),
         ),
       ),
     );
     if (!mounted || updated == null) return;
-    var merged = session;
+    // The roster link may have changed while the summary was open.
+    final linked = _session?.batchName ?? session.batchName;
+    var merged = session.withBatchName(linked);
     for (final record in updated) {
       merged = merged.withRecord(record);
     }
     _session = merged;
     await OmrStore.saveSession(merged.toJson());
+    // Archive it too: the active session slot holds the stack being scanned,
+    // this is what Exam history lists.
+    await OmrStore.saveExam(merged.toJson());
     if (mounted) await _loadHistory();
   }
 
@@ -1611,10 +1703,12 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     final fixed = await reviewOmrSheet(
       context,
       result,
-      title: 'Roll ${record.roll.isEmpty ? '—' : record.roll}',
+      title: _roster == null
+          ? 'Roll ${omRollText(record.roll)}'
+          : _roster!.labelFor(record.roll),
     );
     if (fixed == null || !mounted) return null;
-    final graded = OMrScanner.grade(fixed, _key);
+    final graded = OMrScanner.grade(fixed, record.key.isEmpty ? _key : record.key);
     final overlay = await _buildOverlay(
       fixed,
       graded,
@@ -1622,7 +1716,12 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     );
     _liveResults[record.id] = fixed;
     if (overlay != null) _liveOverlays[record.id] = overlay;
-    final corrected = _recordOf(fixed, graded, id: record.id);
+    final corrected = correctRecord(
+      record,
+      fixed,
+      graded,
+      prefill: AppSettings.omrPrefill,
+    );
     await OmrStore.addRecord(corrected);
     final session = _session;
     if (session != null) {
@@ -1650,6 +1749,15 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   /// print stack the scorecard uses (so Windows and Android both work).
   Future<void> _shareClassList(List<OmScanRecord> records) async {
     try {
+      final roster = _roster;
+      final names = <String, String>{};
+      if (roster != null) {
+        for (final record in records) {
+          final name = roster.nameFor(record.roll);
+          final key = omRollKey(record.roll);
+          if (name != null && key.isNotEmpty) names[key] = name;
+        }
+      }
       await PaperPdf.shareOmrClassList(
         title: _titleCtrl.text.trim().isEmpty
             ? (AppSettings.defaultName.isNotEmpty
@@ -1661,6 +1769,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         total: _total,
         records: records,
         prefill: AppSettings.omrPrefill,
+        names: names.isEmpty ? null : names,
       );
     } catch (e) {
       if (mounted) {
@@ -1922,16 +2031,30 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       ),
                     ],
                     const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _busy ? null : _batchDialog,
-                        icon: const AppDuotoneIcon(
-                          PhosphorIcons.usersThreeDuotone,
-                          size: 18,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busy ? null : _batchDialog,
+                            icon: const AppDuotoneIcon(
+                              PhosphorIcons.usersThreeDuotone,
+                              size: 18,
+                            ),
+                            label: const Text('Batch scan'),
+                          ),
                         ),
-                        label: const Text('Batch scan'),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _busy ? null : _openExamHistory,
+                            icon: const AppIcon(
+                              PhosphorIcons.clockCounterClockwise,
+                              size: 17,
+                            ),
+                            label: const Text('Exams'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

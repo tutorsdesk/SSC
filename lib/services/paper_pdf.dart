@@ -18,6 +18,7 @@ import '../data/question_figure.dart';
 import '../data/questions_data.dart';
 import 'app_settings.dart';
 import 'omr/omr_batch.dart';
+import 'omr/omr_roster.dart';
 import 'omr/omr_store.dart';
 import 'omr/omr_geometry.dart';
 import 'omr/omr_qr.dart';
@@ -2662,6 +2663,7 @@ class PaperPdf {
     required int total,
     required List<OmScanRecord> records,
     required bool prefill,
+    Map<String, String>? names,
     String fileName = 'omr_class_list.pdf',
   }) async {
     await _loadFonts();
@@ -2748,16 +2750,20 @@ class PaperPdf {
     summaryPainter.paint(canvas, Offset(margin, y));
     y += summaryPainter.height + 8 * _k;
 
-    // Column layout for the table.
+    // Column layout for the table. The roll column takes whatever is left,
+    // and a name column only appears when the sitting has a class roster.
+    final hasNames = names != null && names.isNotEmpty;
     final cols = <(String, double)>[
       ('#', 60 * _k),
       ('রোল', 0),
+      if (hasNames) ('নাম', 330 * _k),
       ('প্রাপ্ত', 150 * _k),
       ('%', 110 * _k),
-      ('মন্তব্য', 300 * _k),
+      ('মন্তব্য', hasNames ? 220 * _k : 300 * _k),
     ];
-    final fixed = cols[0].$2 + cols[2].$2 + cols[3].$2 + cols[4].$2;
-    final rollW = contentW - fixed;
+    final fixed = cols.skip(1).fold<double>(0, (sum, c) => sum + c.$2);
+    final widths = [for (final c in cols) c.$2];
+    widths[1] = contentW - fixed;
     final rowH = 26.0 * _k;
     final line = Paint()
       ..color = const Color(0xFF16203A)
@@ -2774,10 +2780,8 @@ class PaperPdf {
     void drawHeaderRow() {
       rowBorder(y);
       var x = margin;
-      const heads = ['#', 'রোল', 'প্রাপ্ত', '%', 'মন্তব্য'];
-      final widths = [cols[0].$2, rollW, cols[2].$2, cols[3].$2, cols[4].$2];
-      for (var i = 0; i < heads.length; i++) {
-        final tp = makePainter(heads[i], 9.5, isBold: true)
+      for (var i = 0; i < cols.length; i++) {
+        final tp = makePainter(cols[i].$1, 9.5, isBold: true)
           ..layout(maxWidth: widths[i] - 6 * _k, minWidth: widths[i] - 6 * _k);
         tp.paint(canvas, Offset(x + 3 * _k, y + 4 * _k));
         x += widths[i];
@@ -2798,30 +2802,29 @@ class PaperPdf {
       final r = sorted[i];
       final flagged = OmSheetFlags.needsReview(r, prefill: prefill);
       final labels = OmSheetFlags.panelLabels(r, prefill: prefill);
+      final name = hasNames ? (names![omRollKey(r.roll)] ?? '') : '';
       final note = [
+        if (hasNames && name.isEmpty) 'রোস্টারে নেই',
         ...labels,
         if (r.reviewIndices.isNotEmpty)
           'প্রশ্ন ${r.reviewIndices.map((q) => _bn(q + 1)).join(', ')}',
       ].join(' · ');
       final percent =
           r.total == 0 ? '—' : (r.score * 100 / r.total).toStringAsFixed(0);
+      final last = cols.length - 1;
       final cells = [
         _bn(i + 1),
         r.roll.isEmpty ? '—' : r.roll,
+        if (hasNames) name.isEmpty ? '—' : name,
         '${_bn(r.score)}/${_bn(r.total)}',
         '$percent%',
         note.isEmpty ? '—' : note,
       ];
-      final widths = [cols[0].$2, rollW, cols[2].$2, cols[3].$2, cols[4].$2];
       var x = margin;
       for (var c = 0; c < cells.length; c++) {
-        final tp = makePainter(
-          cells[c],
-          10,
-          isBold: c == 1,
-          // The comment column is the only one that may need the amber.
-        )..layout(maxWidth: widths[c] - 6 * _k);
-        if (c == 4 && note.isNotEmpty) {
+        final tp = makePainter(cells[c], 10, isBold: c == 1)
+          ..layout(maxWidth: widths[c] - 6 * _k);
+        if (c == last && note.isNotEmpty) {
           // Amber marks a sheet that needs a human, exactly as on screen.
           final amber = makePainter(cells[c], 10);
           amber.text = TextSpan(

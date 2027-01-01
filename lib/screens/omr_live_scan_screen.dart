@@ -32,11 +32,16 @@ class OmLiveSheet {
   /// True when the sheet carries something a teacher should look at.
   final bool needsReview;
 
+  /// The student's name when the sitting is linked to a class roster, so the
+  /// toast can say `Nusrat Jahan (004521)` instead of a bare roll.
+  final String? studentName;
+
   const OmLiveSheet({
     required this.record,
     this.overlay,
     this.note,
     this.needsReview = false,
+    this.studentName,
   });
 }
 
@@ -804,6 +809,14 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
 
   /// The one-second payoff: the sheet's own photo with its verdicts, and
   /// the score in words.
+  /// `Nusrat Jahan (004521)` with a roster, `Roll 004521` without.
+  static String _who(OmLiveSheet sheet) {
+    final name = sheet.studentName?.trim() ?? '';
+    final roll = rollOrDash(sheet.record.roll);
+    if (name.isEmpty) return 'Roll $roll';
+    return '$name ($roll)';
+  }
+
   Widget _flashCard(OmLiveSheet sheet) {
     final flagged = sheet.needsReview;
     final accent = flagged ? const Color(0xFFE08700) : const Color(0xFF12A150);
@@ -847,8 +860,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Roll ${rollOrDash(sheet.record.roll)}'
-                    ' · ${sheet.record.score}/$total '
+                    '${_who(sheet)} · ${sheet.record.score}/$total '
                     '${flagged ? '!' : '✓'}',
                     style: TextStyle(
                       color: accent,

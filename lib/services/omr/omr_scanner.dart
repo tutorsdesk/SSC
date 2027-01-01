@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 
 import 'omr_geometry.dart';
 import 'omr_qr.dart';
+import 'omr_store.dart';
 
 /// Argument bundle for running [OMrScanner.scan] via [compute] —
 /// `compute` sends a single message across the isolate boundary.
@@ -141,6 +142,37 @@ class OmScanResult {
   /// True when question [index] (0-based) should be reviewed by the tutor.
   bool isFlagged(int index) =>
       index >= 0 && index < needsReview.length && needsReview[index];
+
+  /// A saved sheet rebuilt as a scan result, so a past exam's sheets can go
+  /// through the same tap-to-correct editor as a sheet scanned just now.
+  ///
+  /// There is no photo behind it, so [rectifiedJpeg] and the ink diagnostics
+  /// stay empty and the editor shows the reads alone — which is what the
+  /// teacher is correcting anyway.
+  factory OmScanResult.fromRecord(OmScanRecord record) {
+    const letters = ['ক', 'খ', 'গ', 'ঘ'];
+    final set = letters.indexOf(record.setCode);
+    return OmScanResult._(
+      total: record.total,
+      // A short or older read is padded as blank so the editor always has a
+      // full row per question.
+      answers: [
+        for (var i = 0; i < record.total; i++)
+          i < record.answers.length ? record.answers[i] : -1,
+      ],
+      inks: const [],
+      roll: record.roll,
+      registration: record.registration,
+      subjectCode: record.subjectCode,
+      setCode: set,
+      photoCorners: const [],
+      homography: const [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      scale: 0,
+      workWidth: 0,
+      workHeight: 0,
+      correctedIndices: record.correctedIndices,
+    );
+  }
 
   factory OmScanResult.failed(String message, {Map<String, dynamic>? debug}) =>
       OmScanResult._(

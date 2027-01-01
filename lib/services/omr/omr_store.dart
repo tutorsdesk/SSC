@@ -294,4 +294,184 @@ class OmrStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_lastScanKey, json.encode(jsonMap));
   }
+
+  // ── Class rosters
+  // A roster is a batch's roll → name list. It is keyed by the batch name the
+  // teacher types, so the same list is reused for every exam that batch
+  // sits. Stored as plain JSON here; the model and its parser live in
+  // omr_roster.dart, which imports this file.
+
+  static const _legacyRosterIndexKey = 'omr_roster_index';
+  static const _legacyLastRosterKey = 'omr_last_roster';
+  static const _legacyExamsKey = 'omr_exams';
+  static String get _rosterIndexKey =>
+      LocalAccountScope.key(_legacyRosterIndexKey);
+  static String get _lastRosterKey =>
+      LocalAccountScope.key(_legacyLastRosterKey);
+  static String get _examsKey => LocalAccountScope.key(_legacyExamsKey);
+  static String _rosterKey(String batchName) =>
+      LocalAccountScope.key('omr_roster_${Uri.encodeComponent(batchName)}');
+  static const _maxExams = 40;
+
+  /// Batch names that carry a saved roster, most recently saved first.
+  static Future<List<String>> loadRosterNames() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await _claimLegacy(
+      prefs,
+      _rosterIndexKey,
+      _legacyRosterIndexKey,
+    );
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! List) return const [];
+      return decoded.whereType<String>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// The roster saved under [batchName], or null when there is none (or it
+  /// is unreadable — a damaged roster must never block scanning).
+  static Future<Map<String, dynamic>?> loadRoster(String batchName) async {
+    if (batchName.trim().isEmpty) return null;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_rosterKey(batchName.trim()));
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! Map) return null;
+      return decoded.cast<String, dynamic>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Saves (or replaces) the roster for [batchName] and moves that name to
+  /// the front of the list the switcher reads.
+  static Future<void> saveRoster(
+    String batchName,
+    Map<String, dynamic> jsonMap,
+  ) async {
+    final name = batchName.trim();
+    if (name.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_rosterKey(name), json.encode(jsonMap));
+    final names = [
+      name,
+      ...(await loadRosterNames()).where((n) => n != name),
+    ];
+    await prefs.setString(_rosterIndexKey, json.encode(names));
+    await prefs.setString(_lastRosterKey, name);
+  }
+
+  static Future<void> deleteRoster(String batchName) async {
+    final name = batchName.trim();
+    if (name.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_rosterKey(name));
+    final names = (await loadRosterNames()).where((n) => n != name).toList();
+    await prefs.setString(_rosterIndexKey, json.encode(names));
+    if (prefs.getString(_lastRosterKey) == name) {
+      if (names.isEmpty) {
+        await prefs.remove(_lastRosterKey);
+      } else {
+        await prefs.setString(_lastRosterKey, names.first);
+      }
+    }
+  }
+
+  /// The batch whose roster the scanner loads without being asked.
+  static Future<String?> loadLastRosterName() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await _claimLegacy(
+      prefs,
+      _lastRosterKey,
+      _legacyLastRosterKey,
+    );
+    if (raw == null || raw.trim().isEmpty) return null;
+    return raw;
+  }
+
+  static Future<void> saveLastRosterName(String batchName) async {
+    final prefs = await SharedPreferences.getInstance();
+    final name = batchName.trim();
+    if (name.isEmpty) {
+      await prefs.remove(_lastRosterKey);
+    } else {
+      await prefs.setString(_lastRosterKey, name);
+    }
+  }
+
+  // ── Exam history
+  // Every finished sitting is archived here (the *active* session key holds
+  // the one still being scanned). Decoding is a callback for the same reason
+  // the session is: the batch model imports this file, not the other way.
+
+  /// Archived sittings, newest first.
+  static Future<List<T>> loadExams<T>({
+    required T Function(Map<String, dynamic> json) decode,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await _claimLegacy(prefs, _examsKey, _legacyExamsKey);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! List) return const [];
+      final out = <T>[];
+      for (final item in decoded) {
+        try {
+          if (item is! Map) continue;
+          out.add(decode(item.cast<String, dynamic>()));
+        } catch (_) {
+          // One damaged exam must not hide the rest of the history.
+        }
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Archives one sitting, replacing an earlier save of the same session —
+  /// re-opening a finished exam and scanning two more sheets updates it
+  /// rather than adding a second copy.
+  static Future<void> saveExam(Map<String, dynamic> jsonMap) async {
+    final id = jsonMap['id'] as String? ?? '';
+    final prefs = await SharedPreferences.getInstance();
+    final keep = <Map<String, dynamic>>[];
+    for (final exam in await _rawExams(prefs)) {
+      if (id.isNotEmpty && exam['id'] == id) continue;
+      keep.add(exam);
+    }
+    final all = [jsonMap, ...keep];
+    final trimmed = all.length > _maxExams ? all.sublist(0, _maxExams) : all;
+    await prefs.setString(_examsKey, json.encode(trimmed));
+  }
+
+  static Future<void> deleteExam(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    final keep = [
+      for (final exam in await _rawExams(prefs))
+        if (exam['id'] != id) exam,
+    ];
+    await prefs.setString(_examsKey, json.encode(keep));
+  }
+
+  static Future<List<Map<String, dynamic>>> _rawExams(
+    SharedPreferences prefs,
+  ) async {
+    try {
+      final raw = await _claimLegacy(prefs, _examsKey, _legacyExamsKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = json.decode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final item in decoded)
+          if (item is Map) item.cast<String, dynamic>(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
 }

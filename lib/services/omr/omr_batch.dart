@@ -1,3 +1,4 @@
+import 'omr_scanner.dart';
 import 'omr_store.dart';
 
 /// What a teacher still has to look at on one scanned sheet.
@@ -92,6 +93,58 @@ class OmSheetFlags {
       if (bits & setBit != 0) 'Set',
     ];
   }
+}
+
+/// [record] rewritten with the teacher's corrections.
+///
+/// A correction keeps the sheet's id — so it replaces the original in the
+/// sitting, in history and in an archived exam rather than appearing twice —
+/// along with its date, paper and key. Only the reads, the marks and the
+/// review flags change. [OmSheetFlags] is recomputed from the corrected
+/// panels for the same reason the scanner does it on a fresh sheet.
+OmScanRecord correctRecord(
+  OmScanRecord record,
+  OmScanResult result,
+  OmGraded graded, {
+  required bool prefill,
+}) {
+  const letters = ['ক', 'খ', 'গ', 'ঘ'];
+  final setCode =
+      prefill && result.setCode >= 0 && result.setCode < letters.length
+          ? letters[result.setCode]
+          : '—';
+  final subjectCode = prefill ? result.subjectCode : '';
+  return OmScanRecord(
+    id: record.id,
+    date: record.date,
+    paperTitle: record.paperTitle,
+    subjectName: record.subjectName,
+    roll: result.roll,
+    registration: result.registration,
+    subjectCode: subjectCode,
+    setCode: setCode,
+    total: record.total,
+    score: graded.score,
+    correct: graded.correct,
+    wrong: graded.wrong,
+    blank: graded.blank,
+    ambiguous: graded.ambiguous,
+    answers: List.of(result.answers),
+    correctedIndices: result.correctedIndices,
+    key: record.key,
+    durationMs: record.durationMs,
+    reviewIndices: [
+      for (var i = 0; i < graded.needsReview.length; i++)
+        if (graded.needsReview[i]) i,
+    ],
+    unclearBits: OmSheetFlags.bitsFor(
+      roll: result.roll,
+      registration: result.registration,
+      subjectCode: subjectCode,
+      setCode: setCode,
+      prefill: prefill,
+    ),
+  );
 }
 
 /// How the class list is ordered. All three orders are stable and put the
@@ -240,6 +293,11 @@ class OmBatchSession {
   final List<int> key;
   final List<OmScanRecord> records;
 
+  /// The class roster this sitting is graded against — a batch name, so the
+  /// same roll → name list is reused for every exam the batch sits. Empty
+  /// when no roster is linked, and the sitting then shows rolls only.
+  final String batchName;
+
   const OmBatchSession({
     required this.id,
     required this.startedAt,
@@ -250,7 +308,22 @@ class OmBatchSession {
     required this.total,
     required this.key,
     required this.records,
+    this.batchName = '',
   });
+
+  /// This sitting linked to [name] (or unlinked when it is empty).
+  OmBatchSession withBatchName(String name) => OmBatchSession(
+        id: id,
+        startedAt: startedAt,
+        paperId: paperId,
+        paperTitle: paperTitle,
+        subject: subject,
+        setCode: setCode,
+        total: total,
+        key: key,
+        records: records,
+        batchName: name.trim(),
+      );
 
   static String newId() => 'b_${DateTime.now().microsecondsSinceEpoch}';
 
@@ -278,6 +351,7 @@ class OmBatchSession {
         total: total,
         key: key,
         records: next,
+        batchName: batchName,
       );
 
   OmBatchSession withoutRecord(String recordId) => OmBatchSession(
@@ -293,6 +367,7 @@ class OmBatchSession {
           for (final r in records)
             if (r.id != recordId) r,
         ],
+        batchName: batchName,
       );
 
   OmBatchSummary summary({required bool prefill}) =>
@@ -327,6 +402,7 @@ class OmBatchSession {
         'total': total,
         'key': key,
         'records': [for (final r in records) r.toJson()],
+        if (batchName.isNotEmpty) 'batchName': batchName,
       };
 
   static OmBatchSession fromJson(Map<String, dynamic> m) => OmBatchSession(
@@ -343,6 +419,7 @@ class OmBatchSession {
             .map((e) => e.toInt())
             .toList(),
         records: _decodeRecords(m['records'] as List?),
+        batchName: m['batchName'] as String? ?? '',
       );
 }
 
