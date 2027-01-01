@@ -38,7 +38,6 @@ Widget host(Widget child) => MaterialApp(
       home: child,
     );
 
-
 /// A small, decodable JPEG standing in for the marked sheet.
 Uint8List sheetJpeg({int width = 60, int height = 90}) {
   final image = img.Image(width: width, height: height);
@@ -307,15 +306,12 @@ void main() {
       // card; the Save pill is far wider, so it cannot sneak in.
       final boxes = tester
           .widgetList<Container>(
-            find.descendant(of: card, matching: find.byType(Container)),
-          )
+        find.descendant(of: card, matching: find.byType(Container)),
+      )
           .where((c) {
-            final size = tester.getSize(find.byWidget(c));
-            return size.height == 40 &&
-                size.width >= 21 &&
-                size.width <= 34;
-          })
-          .toList();
+        final size = tester.getSize(find.byWidget(c));
+        return size.height == 40 && size.width >= 21 && size.width <= 34;
+      }).toList();
       expect(boxes, hasLength(10));
 
       final tops = <double>{};

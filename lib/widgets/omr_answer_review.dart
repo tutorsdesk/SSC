@@ -732,8 +732,8 @@ class _SheetPreviewState extends State<_SheetPreview> {
 
   Future<void> _measure() async {
     try {
-      final frame = await (await ui.instantiateImageCodec(widget.jpeg))
-          .getNextFrame();
+      final frame =
+          await (await ui.instantiateImageCodec(widget.jpeg)).getNextFrame();
       final image = frame.image;
       final aspect = image.width / image.height;
       image.dispose();
