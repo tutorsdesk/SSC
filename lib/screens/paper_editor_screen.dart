@@ -2336,7 +2336,7 @@ class _PaperEditorListScreenState extends State<PaperEditorListScreen> {
       context,
       MaterialPageRoute(builder: (_) => PaperEditorScreen(document: doc)),
     );
-    if (mounted) _load();
+    if (mounted) await _load();
   }
 
   Future<void> _delete(PaperDocument doc) async {
@@ -2359,7 +2359,7 @@ class _PaperEditorListScreenState extends State<PaperEditorListScreen> {
     );
     if (ok != true) return;
     await PaperDocumentStore.delete(doc.id);
-    if (mounted) _load();
+    if (mounted) await _load();
   }
 
   Widget _body() {

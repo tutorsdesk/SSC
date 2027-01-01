@@ -693,7 +693,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           context,
           MaterialPageRoute(builder: (_) => const SubscriptionScreen()),
         );
-        if (mounted) _refresh();
+        if (mounted) await _refresh();
       },
       child: Row(
         children: [

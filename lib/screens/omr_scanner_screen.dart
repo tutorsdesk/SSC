@@ -3053,6 +3053,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       );
       return;
     }
+    if (!mounted) return;
     final mode = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
@@ -3163,7 +3164,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       _batchDoneOverlays = overlays;
       _batchMode = false;
     });
-    _loadHistory();
+    await _loadHistory();
     if (items.isEmpty && mounted) {
       await showProblemDialog(
         context,
@@ -3295,7 +3296,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
 
   Future<void> _showRecord(OmScanRecord r) async {
     if (!mounted) return;
-    showDialog(
+    await showDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(

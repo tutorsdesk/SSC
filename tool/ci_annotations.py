@@ -45,7 +45,9 @@ def digest(text: str) -> None:
     body = '\n'.join(items)
     if len(body) > 55000:
         body = body[:55000] + '\n… (truncated)'
-    print(f'::error::Analyzer report ({summary}):\n{escape(body)}')
+    # A real newline would end the workflow command; the body must stay on one
+    # line with %0A escapes, otherwise GitHub keeps only the first line.
+    print(f'::error::Analyzer report ({summary}) — {escape(body)}')
 
 
 def main() -> None:

@@ -213,7 +213,7 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   Future<void> _showKey(SavedPaper p) async {
     const letters = ['ক', 'খ', 'গ', 'ঘ'];
     if (!mounted) return;
-    showDialog(
+    await showDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Answer key — ${p.title}', overflow: TextOverflow.ellipsis),
@@ -287,7 +287,7 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     );
     if (ok != true) return;
     await PaperLibrary.deleteEntry(p.id);
-    _reload();
+    await _reload();
   }
 
   Widget _documentCard(PaperDocument doc) => _paperCard(
@@ -781,7 +781,7 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     );
     if (ok != true) return;
     await PaperLibrary.deleteEntry(e.id);
-    _reload();
+    await _reload();
   }
 
   String _date(DateTime d) =>
