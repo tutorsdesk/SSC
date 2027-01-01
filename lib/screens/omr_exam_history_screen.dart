@@ -103,15 +103,43 @@ class _OmExamHistoryScreenState extends State<OmExamHistoryScreen> {
                   )
                 : RefreshIndicator(
                     onRefresh: _load,
-                    child: ListView.builder(
+                    child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                      itemCount: exams.length,
-                      itemBuilder: (_, i) => _card(exams[i]),
+                      children: _grouped(exams),
                     ),
                   ),
       ),
     );
+  }
+
+  /// The list, grouped by day: a teacher looking for "the test we sat on
+  /// Sunday" should not have to read eleven dates in a row.
+  List<Widget> _grouped(List<OmBatchSession> exams) {
+    final out = <Widget>[];
+    String? day;
+    for (final session in exams) {
+      final label = omShortDate(session.startedAt);
+      if (label != day) {
+        day = label;
+        out.add(
+          Padding(
+            padding: EdgeInsets.fromLTRB(2, out.isEmpty ? 0 : 10, 2, 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.muted,
+                letterSpacing: .3,
+              ),
+            ),
+          ),
+        );
+      }
+      out.add(_card(session));
+    }
+    return out;
   }
 
   Widget _card(OmBatchSession session) {

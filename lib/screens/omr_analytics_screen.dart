@@ -1344,53 +1344,59 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
   Widget _missRow(OmQuestionMiss q) {
     final highlight = q.needsClassReview;
     final accent = highlight ? AppTheme.warning : AppColors.omr;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 34,
-            child: Text(
-              'Q${q.question}',
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: Container(
-                height: 7,
-                color: AppTheme.surfaceAlt,
-                alignment: Alignment.centerLeft,
-                child: FractionallySizedBox(
-                  widthFactor:
-                      (q.missPercent / 100).clamp(0.02, 1.0).toDouble(),
-                  child: Container(color: accent),
+    return Tooltip(
+      message: 'Q${q.question} — ${q.wrongPercent.round()}% wrong, '
+          '${q.blankPercent.round()}% blank, '
+          '${q.correctPercent.round()}% correct '
+          '(${q.total} sheets)',
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 34,
+              child: Text(
+                'Q${q.question}',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 92,
-            child: Text(
-              '${q.missPercent.round()}% · '
-              '${q.wrong}w ${q.blank}b',
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: highlight ? AppTheme.warning : AppTheme.muted,
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: Container(
+                  height: 7,
+                  color: AppTheme.surfaceAlt,
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor:
+                        (q.missPercent / 100).clamp(0.02, 1.0).toDouble(),
+                    child: Container(color: accent),
+                  ),
+                ),
               ),
             ),
-          ),
-        ],
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 92,
+              child: Text(
+                '${q.missPercent.round()}% · ${q.wrong}w ${q.blank}b',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: highlight ? AppTheme.warning : AppTheme.muted,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
+
 }
 
 /// Opens an archived exam's class summary: roster matching, correction of the
