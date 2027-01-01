@@ -3139,6 +3139,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         // teacher the same overlay the verdict was drawn on.
         var graded = OMrScanner.grade(res, _key);
         var overlay = await _buildOverlay(res, graded, photoBytes: bytes);
+        if (!mounted) return;
         final reviewed = await reviewOmrSheet(
           context,
           res,
