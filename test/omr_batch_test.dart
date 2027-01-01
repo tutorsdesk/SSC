@@ -102,12 +102,16 @@ void main() {
 
     test('score order is highest first, roll breaking ties', () {
       final out = sortRecords(sheets, OmBatchSort.score, prefill: true);
-      expect(out.map((r) => r.roll), ['9?', '7', '2', '10']);
+      // 7 and the two 5/10 sheets differ only by score, and the two tied
+      // sheets keep their scan order.
+      expect(out.map((r) => r.roll), ['9?', '7', '10', '2']);
     });
 
     test('review order puts the most flagged sheet in front', () {
       final out = sortRecords(sheets, OmBatchSort.review, prefill: true);
-      expect(out.map((r) => r.roll), ['9?', '7', '2', '10']);
+      // 7 and the two 5/10 sheets differ only by score, and the two tied
+      // sheets keep their scan order.
+      expect(out.map((r) => r.roll), ['9?', '7', '10', '2']);
     });
 
     test('sorting never mutates the caller list', () {

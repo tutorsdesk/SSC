@@ -241,7 +241,21 @@ class OmBatchSession {
 
   static String newId() => 'b_${DateTime.now().microsecondsSinceEpoch}';
 
-  OmBatchSession withRecord(OmScanRecord record) => OmBatchSession(
+  /// Adds [record], or replaces the sheet it corrects *in place*: a
+  /// finished sheet keeps its place in the sitting, so the list does not
+  /// reshuffle under the teacher after every correction.
+  OmBatchSession withRecord(OmScanRecord record) {
+    final index = records.indexWhere((r) => r.id == record.id);
+    final next = List<OmScanRecord>.of(records);
+    if (index < 0) {
+      next.add(record);
+    } else {
+      next[index] = record;
+    }
+    return _copyWith(next);
+  }
+
+  OmBatchSession _copyWith(List<OmScanRecord> next) => OmBatchSession(
         id: id,
         startedAt: startedAt,
         paperId: paperId,
@@ -250,11 +264,7 @@ class OmBatchSession {
         setCode: setCode,
         total: total,
         key: key,
-        records: [
-          for (final r in records)
-            if (r.id != record.id) r,
-          record,
-        ],
+        records: next,
       );
 
   OmBatchSession withoutRecord(String recordId) => OmBatchSession(
@@ -274,6 +284,25 @@ class OmBatchSession {
 
   OmBatchSummary summary({required bool prefill}) =>
       OmBatchSummary.of(records, prefill: prefill);
+
+  static List<OmScanRecord> _decodeRecords(List<dynamic>? raw) {
+    final out = <OmScanRecord>[];
+    for (final item in raw ?? const []) {
+      final record = _decodeRecord(item);
+      if (record != null) out.add(record);
+    }
+    return out;
+  }
+
+  /// One sheet, or null when its stored form is unusable.
+  static OmScanRecord? _decodeRecord(Object? item) {
+    if (item is! Map) return null;
+    try {
+      return OmScanRecord.fromJson(item.cast<String, dynamic>());
+    } catch (_) {
+      return null;
+    }
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -300,11 +329,7 @@ class OmBatchSession {
             .whereType<num>()
             .map((e) => e.toInt())
             .toList(),
-        records: [
-          for (final item in (m['records'] as List? ?? const []))
-            if (item is Map)
-              OmScanRecord.fromJson(item.cast<String, dynamic>()),
-        ],
+        records: _decodeRecords(m['records'] as List?),
       );
 }
 
