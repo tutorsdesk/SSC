@@ -13,31 +13,23 @@ linter:
     - close_sinks
     - cancel_subscriptions
     # Null and type safety.
-    - unnecessary_null_comparison
     - unnecessary_null_checks
-    - unnecessary_non_null_assertion
-    - unnecessary_type_check
     - cast_nullable_to_non_nullable
     - collection_methods_unrelated_type
     - iterable_contains_unrelated_type
     - unrelated_type_equality_checks
     - test_types_in_equals
-    # Control flow / dead code / swallowed failures.
+    # Control flow / swallowed failures.
     - avoid_empty_else
     - avoid_returning_null_for_future
-    - body_might_complete_normally_catch_error
-    - dead_code
     - empty_catches
     - throw_in_finally
     - unnecessary_statements
     - valid_regexps
-    # Widget correctness.
-    - duplicate_ignore
 
 analyzer:
   errors:
-    # Promoted for this sweep so CI reports them as annotations; they are real
-    # crash risks, not style preferences.
+    # Promoted so CI blocks on them: real crash risks, not style preferences.
     use_build_context_synchronously: error
     unawaited_futures: error
     collection_methods_unrelated_type: error
@@ -45,4 +37,7 @@ analyzer:
     avoid_empty_else: error
     close_sinks: error
     cancel_subscriptions: error
+    # Analyzer diagnostics rather than lints, but the same family of bug: a
+    # check that can never fail, or a branch nothing can reach.
     unnecessary_null_comparison: error
+    dead_code: warning

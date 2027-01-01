@@ -315,7 +315,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
     await _load();
     if (!mounted) return;
     final planName = SubscriptionState.instance.entitlement.plan.displayName;
-    showDialog<void>(
+    await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('🎉 $planName is active!'),

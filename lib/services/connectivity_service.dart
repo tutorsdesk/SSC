@@ -21,6 +21,9 @@ class ConnectivityService {
   /// Assume online until the first check proves otherwise.
   bool _online = true;
   bool _checking = false;
+  // App-lifetime singleton: the OS stream is meant to outlive every widget, so
+  // there is no owner left to cancel it from.
+  // ignore: cancel_subscriptions
   StreamSubscription<List<ConnectivityResult>>? _sub;
 
   /// Emits `true` (online) / `false` (offline) whenever the state flips.

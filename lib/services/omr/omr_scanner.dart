@@ -2552,10 +2552,8 @@ class OMrScanner {
       var varT = 0.0, inkT = 0.0;
       for (final qx in const [400.0, OMrGeometry.pageW / 2, 1254.0]) {
         final pp = applyHomography(hom, ui.Offset(qx, probeY));
-        if (luma != null) {
-          final v = _diskVariance(luma, w, h, pp.dx, pp.dy, 24);
-          if (v > varT) varT = v;
-        }
+        final diskVar = _diskVariance(luma, w, h, pp.dx, pp.dy, 24);
+        if (diskVar > varT) varT = diskVar;
         final v = _inkRatio(ink, w, h, pp.dx, pp.dy, 24);
         if (v > inkT) inkT = v;
       }

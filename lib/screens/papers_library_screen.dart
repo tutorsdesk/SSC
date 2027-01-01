@@ -198,6 +198,7 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     if (!await SubscriptionGuard.require(context, PremiumFeature.omrScanner)) {
       return;
     }
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(

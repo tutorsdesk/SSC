@@ -22,6 +22,9 @@ class SubscriptionGuard {
       // explanation immediately rather than waiting on a network round trip.
       await state.initialize(refresh: false);
     }
+    // The entitlement load above may have taken a frame; a screen popped while
+    // it ran must not have a sheet pushed onto its dead context.
+    if (!context.mounted) return false;
     if (!state.canUse(feature)) {
       final reason = state.reasonFor(feature);
       if (AuthService.isLoggedIn) unawaited(state.refresh());

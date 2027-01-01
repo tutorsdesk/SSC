@@ -169,6 +169,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
     await Future<void>.delayed(const Duration(milliseconds: 350));
     if (!mounted) return;
     await prefs.setBool(seenKey, true);
+    if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -235,7 +236,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
     // The editor can move the workspace tint; coming back to the desk
     // restores the accent for the tab the teacher is actually on.
     AppStyle.mood.value = WorkspaceMood.home;
-    if (mounted) load();
+    if (mounted) await load();
   }
 
   Future<void> _openScreen(Widget screen) async {
@@ -243,7 +244,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen>
       context,
       MaterialPageRoute(builder: (_) => screen),
     );
-    if (mounted) load();
+    if (mounted) await load();
   }
 
   Future<void> _openPremium(Widget screen, PremiumFeature feature) async {

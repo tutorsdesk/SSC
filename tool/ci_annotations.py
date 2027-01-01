@@ -33,21 +33,60 @@ def findings(text: str) -> list[str]:
     return out
 
 
+# Rules whose findings are upstream churn rather than this app's bugs; they
+# are counted, not listed, so the report stays inside the annotation limit.
+NOISE = {'deprecated_member_use'}
+
+# GitHub keeps roughly ten annotations per step and truncates a message near
+# 4 KB, so the report ships as a handful of numbered parts.
+CHUNK = 3600
+MAX_PARTS = 7
+
+
 def digest(text: str) -> None:
     items = findings(text)
     if not items:
         print('::notice::Analyzer report: no findings.')
         return
     counts: dict[str, int] = {}
+    interesting: list[str] = []
+    muted: dict[str, int] = {}
     for item in items:
-        counts[item.split(' ', 1)[0]] = counts.get(item.split(' ', 1)[0], 0) + 1
+        severity = item.split(' ', 1)[0]
+        counts[severity] = counts.get(severity, 0) + 1
+        rule = item.split(' ', 3)[2] if len(item.split(' ')) > 2 else ''
+        if rule in NOISE:
+            muted[rule] = muted.get(rule, 0) + 1
+        else:
+            interesting.append(item)
     summary = ', '.join(f'{n} {k}' for k, n in sorted(counts.items()))
-    body = '\n'.join(items)
-    if len(body) > 55000:
-        body = body[:55000] + '\n… (truncated)'
-    # A real newline would end the workflow command; the body must stay on one
-    # line with %0A escapes, otherwise GitHub keeps only the first line.
-    print(f'::error::Analyzer report ({summary}) — {escape(body)}')
+    if muted:
+        summary += ' (' + ', '.join(f'{n} {k} not listed' for k, n in sorted(muted.items())) + ')'
+
+    parts: list[str] = []
+    current: list[str] = []
+    size = 0
+    for item in interesting:
+        if size + len(item) + 1 > CHUNK:
+            parts.append('\n'.join(current))
+            current, size = [], 0
+        current.append(item)
+        size += len(item) + 1
+    if current:
+        parts.append('\n'.join(current))
+    if not parts:
+        parts = ['nothing beyond the muted rules']
+
+    shown = parts[:MAX_PARTS]
+    for index, part in enumerate(shown, start=1):
+        label = f'Analyzer report ({summary})'
+        if len(parts) > 1:
+            label += f' — part {index}/{len(parts)}'
+        print(f'::error::{label} — {escape(part)}')
+    if len(parts) > MAX_PARTS:
+        hidden = sum(len(p.splitlines()) for p in parts[MAX_PARTS:])
+        print(f'::warning::Analyzer report: {hidden} more findings did not fit; '
+              'download the analyze-log artifact for the rest.')
 
 
 def main() -> None:
