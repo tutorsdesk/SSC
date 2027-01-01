@@ -1371,6 +1371,43 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     await OmrStore.saveLastScan(_lastScanConfig().toJson());
   }
 
+  /// A sitting is one paper: switching paper or key mid-run would mix class
+  /// averages from two answer keys. The sheets already scanned are saved in
+  /// history either way, so the only thing at stake is the summary — but the
+  /// summary is the point, so ask first.
+  Future<bool> _clearSittingFor(bool changed, String title) async {
+    final pending = _session?.records.length ?? 0;
+    if (!changed || pending == 0) return true;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Start a new sitting?'),
+        content: Text(
+          'The ${pending == 1 ? 'sheet' : '$pending sheets'} already scanned '
+          '${pending == 1 ? 'stays' : 'stay'} in history, but the class '
+          'summary starts empty for '
+          '${title.isEmpty ? 'this paper' : title}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: const Text('Keep scanning'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(c).pop(true),
+            child: const Text('New sitting'),
+          ),
+        ],
+      ),
+    );
+    if (go != true) return false;
+    _session = null;
+    _liveResults.clear();
+    _livePhotos.clear();
+    _liveOverlays.clear();
+    return true;
+  }
+
   /// The lightweight paper switcher behind the pill: saved papers, the last
   /// key draft, or the way out to the full setup screen.
   Future<void> _showPaperPicker(BuildContext context) async {
@@ -1477,8 +1514,15 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     );
     if (!mounted) return;
     if (choice is SavedPaper) {
+      if (!await _clearSittingFor(choice.id != _paperId, choice.title)) return;
       await _applyPaper(choice);
     } else if (choice is OmKeyDraft) {
+      // Same draft re-picked: nothing changes, so nothing to ask.
+      var differs = choice.total != _total;
+      for (var i = 0; !differs && i < choice.total; i++) {
+        if (i >= _key.length || _key[i] != choice.key[i]) differs = true;
+      }
+      if (!await _clearSittingFor(differs, choice.paperTitle.trim())) return;
       setState(() {
         _total = choice.total;
         _key = List<int>.filled(choice.total, -1);
