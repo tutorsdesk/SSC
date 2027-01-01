@@ -1182,7 +1182,6 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     }
   }
 
-
   // ═══════════════ camera-first batch sitting ═══════════════
 
   OmBatchSession _newSession() => OmBatchSession(
@@ -1518,8 +1517,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     var done = 0;
     for (final file in picked) {
       if (!mounted) return;
-      setState(() => _batchProgress =
-          'Reading ${done + 1}/${picked.length}…');
+      setState(() => _batchProgress = 'Reading ${done + 1}/${picked.length}…');
       try {
         final sheet = await _liveFileSheet(await file.readAsBytes());
         if (sheet != null) done++;

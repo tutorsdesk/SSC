@@ -494,8 +494,7 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
 
   bool get _prefill => AppSettings.omrPrefill;
 
-  OmBatchSummary get _summary =>
-      OmBatchSummary.of(_records, prefill: _prefill);
+  OmBatchSummary get _summary => OmBatchSummary.of(_records, prefill: _prefill);
 
   List<OmScanRecord> get _flagged =>
       flaggedRecords(_records, prefill: _prefill, by: _sort);
@@ -808,8 +807,7 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
                           spacing: 6,
                           runSpacing: 4,
                           children: [
-                            for (final label in labels)
-                              _badge(label),
+                            for (final label in labels) _badge(label),
                             if (record.reviewIndices.isNotEmpty)
                               _badge(_questionList(record.reviewIndices)),
                           ],
@@ -832,9 +830,7 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
 
   static String _questionList(List<int> indices) {
     final shown = indices.take(6).map((i) => i + 1).join(', ');
-    return indices.length > 6
-        ? 'Q $shown +${indices.length - 6}'
-        : 'Q $shown';
+    return indices.length > 6 ? 'Q $shown +${indices.length - 6}' : 'Q $shown';
   }
 
   Widget _badge(String text) => Container(

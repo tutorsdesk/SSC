@@ -579,8 +579,7 @@ final Uint8List _log = () {
   return table;
 }();
 
-int _gfMul(int a, int b) =>
-    (a == 0 || b == 0) ? 0 : _exp[_log[a] + _log[b]];
+int _gfMul(int a, int b) => (a == 0 || b == 0) ? 0 : _exp[_log[a] + _log[b]];
 
 int _gfInv(int a) => _exp[255 - _log[a]];
 

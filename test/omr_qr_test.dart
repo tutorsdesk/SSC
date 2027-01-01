@@ -199,8 +199,7 @@ void main() {
       expect(matrix.size, 25);
     });
 
-    test('the three finder patterns are drawn where a reader expects them',
-        () {
+    test('the three finder patterns are drawn where a reader expects them', () {
       final matrix = OmQrMatrix.encode('td1:p7:30:1')!;
       final size = matrix.size;
       bool finderAt(int col, int row) {
@@ -383,8 +382,7 @@ void main() {
       }
     });
 
-    test('the block clears the question grid, identity panels and set box',
-        () {
+    test('the block clears the question grid, identity panels and set box', () {
       final rect = OmQrLayout.pageRect;
       for (final total in [25, 30, 50, 100]) {
         final geo = OMrGeometry(total);

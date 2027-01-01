@@ -2717,8 +2717,7 @@ class PaperPdf {
 
     final summary = OmBatchSummary.of(records, prefill: prefill);
     final now = DateTime.now();
-    final dateStr =
-        '${now.day.toString().padLeft(2, '0')}/'
+    final dateStr = '${now.day.toString().padLeft(2, '0')}/'
         '${now.month.toString().padLeft(2, '0')}/${now.year}';
 
     begin();

@@ -154,8 +154,12 @@ void main() {
 
     test('median of an even class is the mean of the two middle scores', () {
       final s = OmBatchSummary.of(
-        [rec('1', score: 10), rec('2', score: 6), rec('3', score: 4),
-          rec('4', score: 0)],
+        [
+          rec('1', score: 10),
+          rec('2', score: 6),
+          rec('3', score: 4),
+          rec('4', score: 0)
+        ],
         prefill: true,
       );
       expect(s.medianPercent, closeTo(50, 1e-9));
@@ -192,8 +196,8 @@ void main() {
     });
 
     test('the session survives a JSON round trip', () {
-      final s = session()
-          .withRecord(rec('1', reviewIndices: [3], unclearBits: 1));
+      final s =
+          session().withRecord(rec('1', reviewIndices: [3], unclearBits: 1));
       final back = OmBatchSession.fromJson(s.toJson());
       expect(back.paperTitle, 'Physics');
       expect(back.key.length, 10);

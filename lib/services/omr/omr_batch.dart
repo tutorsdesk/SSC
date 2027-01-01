@@ -409,7 +409,7 @@ class OmLastScan {
             .map((e) => e.toInt())
             .toList(),
         batchMode: m['batchMode'] as bool? ?? true,
-        savedAt: DateTime.tryParse(m['savedAt'] as String? ?? '') ??
-            DateTime.now(),
+        savedAt:
+            DateTime.tryParse(m['savedAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
