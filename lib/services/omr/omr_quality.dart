@@ -54,6 +54,18 @@ class OmFrameQuality {
   }
 }
 
+/// Batch capture asks more of a frame than the single-shot guide does: every
+/// corner mark has to be on screen and the frame has to be sharper than
+/// [omrBatchSharpness]. A sheet taken half-framed or soft costs more time to
+/// correct than re-framing it would have, and in a sitting of fifty that is
+/// the whole difference.
+const int omrBatchMarks = 4;
+const double omrBatchSharpness = 50;
+
+/// True when [q] may be captured without asking the teacher to hold still.
+bool omrBatchReady(OmFrameQuality q) =>
+    q.ready && q.marks >= omrBatchMarks && q.sharpness >= omrBatchSharpness;
+
 class OmQuality {
   OmQuality._();
 

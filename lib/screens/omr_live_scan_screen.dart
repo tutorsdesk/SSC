@@ -145,12 +145,6 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
   static const _cooldown = Duration(milliseconds: 1200);
   static const _flashFor = Duration(milliseconds: 1200);
 
-  /// Batch mode: a sheet is only taken when all four corner marks are on
-  /// screen and the frame is sharper than the minimum — auto-capture that
-  /// fires on half a sheet costs more time than it saves.
-  static const _batchMarks = 4;
-  static const _batchSharpness = 50;
-
   OmLiveScanConfig? get _config => widget.config;
   bool get _batch => _config != null;
 
@@ -296,8 +290,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
   }
 
   /// True when the sheet in frame is good enough to take in batch mode.
-  bool _batchReady(OmFrameQuality q) =>
-      q.ready && q.marks >= _batchMarks && q.sharpness >= _batchSharpness;
+  bool _batchReady(OmFrameQuality q) => omrBatchReady(q);
 
   void _onFrame(CameraImage frame) {
     // While a capture is being processed the guidance can't change the
