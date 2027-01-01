@@ -612,7 +612,13 @@ class OMrScanner {
     // would "succeed" with every bubble sampling the wrong place.
     if (rectified) {
       final ar = w / h; // = source aspect ratio (h is fixed at 2339)
-      if (ar < 0.60 || ar > 0.82) {
+      // A sideways crop is still the whole sheet, just turned a quarter: the
+      // document scanner keeps a landscape page landscape. Judge coverage on
+      // the sheet's own proportions (long side to short side), so a 90°/270°
+      // crop is not mistaken for a partial one — the alignment vote then
+      // straightens the content like any other rotated sheet.
+      final coverage = ar > 1 ? 1 / ar : ar;
+      if (coverage < 0.60 || coverage > 0.82) {
         return OmScanResult.failed(
           'The scanner crop only covers part of the sheet. In the '
           'scanner, open "Crop and rotate" and extend the crop until '

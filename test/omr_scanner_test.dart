@@ -650,6 +650,41 @@ void main() {
       expect(res.alignRotation, 3);
     });
 
+    test('sideways scanner crop of a landscape page reads upright', () async {
+      // The document scanner hands back a landscape page for a sheet scanned
+      // on its side: the crop holds the whole sheet, just turned a quarter.
+      // That used to be rejected as "only part of the sheet", because the
+      // coverage gate compared the crop's long side with A4's short side.
+      final page = _buildOmPage(
+        total: total,
+        answers: answers,
+        doubles: doubles,
+        roll: '001234',
+        registration: '1234567890',
+        subject: '109',
+        setOption: 1,
+      );
+      // Page TL → photo TR, TR → BR, BL → TL, BR → BL: a clockwise quarter
+      // turn, in cyclic order so the map stays a real rotation.
+      final h = OMrScanner.homographyFrom4(_pageMarks(), [
+        const Offset(2850, 150), // page TL → photo TR area
+        const Offset(2800, 2000), // page TR → photo BR area
+        const Offset(150, 120), // page BL → photo TL area
+        const Offset(200, 1960), // page BR → photo BL area
+      ])!;
+      final photo = _warp(page, h, 3000, 2121);
+      final bytes = img.encodeJpg(photo, quality: 92);
+
+      final res = await OMrScanner.scan(bytes, total: total, rectified: true);
+      expect(res.ok, isTrue, reason: res.error);
+      expect(res.answers, answers);
+      expect(res.roll, '001234');
+      expect(res.registration, '1234567890');
+      expect(res.subjectCode, '109');
+      expect(res.setCode, 1);
+      expect(res.alignRotation % 2, 1);
+    });
+
     test('rotationOf reads the quarter turn back from the homography', () {
       // A portrait-shaped sheet in a portrait-shaped photo, turned by 0..3
       // quarter turns. The helper reports which way the sheet was lying, so a
