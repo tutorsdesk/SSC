@@ -835,33 +835,33 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
     List<OmRosterEntry> absent,
   ) {
     return ListView(
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
-          children: [
-            _summaryCard(summary, flagged),
-            const SizedBox(height: 12),
-            _sortRow(),
-            const SizedBox(height: 6),
-            if (rows.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Center(
-                  child: Text(
-                    'No sheets in this sitting.',
-                    style: TextStyle(fontSize: 13),
-                  ),
-                ),
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+      children: [
+        _summaryCard(summary, flagged),
+        const SizedBox(height: 12),
+        _sortRow(),
+        const SizedBox(height: 6),
+        if (rows.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 28),
+            child: Center(
+              child: Text(
+                'No sheets in this sitting.',
+                style: TextStyle(fontSize: 13),
               ),
-            for (final record in rows) _sheetRow(record),
-            if (absent.isNotEmpty) ..._absentSection(absent),
-            ..._missSection(),
-            const SizedBox(height: 16),
-            TdPrimaryButton(
-              label: 'Done · ${_records.length} sheets',
-              leadingIcon: PhosphorIconsRegular.checkCircle,
-              onPressed: _finish,
             ),
-          ],
+          ),
+        for (final record in rows) _sheetRow(record),
+        if (absent.isNotEmpty) ..._absentSection(absent),
+        ..._missSection(),
+        const SizedBox(height: 16),
+        TdPrimaryButton(
+          label: 'Done · ${_records.length} sheets',
+          leadingIcon: PhosphorIconsRegular.checkCircle,
+          onPressed: _finish,
+        ),
+      ],
     );
   }
 

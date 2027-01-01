@@ -623,7 +623,6 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     );
   }
 
-
   /// `Physics · 30Q · Set ক` — tap to switch paper without leaving the
   /// camera. The scanner screen owns the papers, so it supplies the text
   /// (a listenable, so a switch updates this pill in place) and shows the
@@ -757,7 +756,9 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    sheet.note == null ? 'Roll $roll' : 'Roll $roll · ${sheet.note}',
+                    sheet.note == null
+                        ? 'Roll $roll'
+                        : 'Roll $roll · ${sheet.note}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -973,7 +974,6 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
         ),
       );
 }
-
 
 /// What the camera hands back to the scanner screen.
 class OmLiveResult {

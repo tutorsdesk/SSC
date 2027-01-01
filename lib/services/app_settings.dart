@@ -26,7 +26,8 @@ class AppSettings {
   static final ValueNotifier<bool> offlineMode = ValueNotifier<bool>(false);
 
   /// Language printed on an OMR sheet — 'bn' (default) or 'en'.
-  static final ValueNotifier<String> sheetLanguage = ValueNotifier<String>('bn');
+  static final ValueNotifier<String> sheetLanguage =
+      ValueNotifier<String>('bn');
 
   /// Glossy glass look on cards and panels, plus its strength (0.0–1.0).
   static final ValueNotifier<bool> glassEffect = ValueNotifier<bool>(true);

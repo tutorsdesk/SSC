@@ -1112,9 +1112,8 @@ class TdInlinePill extends StatelessWidget {
         color: _fill,
         borderRadius: BorderRadius.circular(AppRadii.pill),
         border: Border.all(
-          color: tone == TdTone.amber
-              ? AppColors.amberBorder
-              : Colors.transparent,
+          color:
+              tone == TdTone.amber ? AppColors.amberBorder : Colors.transparent,
         ),
       ),
       child: Row(

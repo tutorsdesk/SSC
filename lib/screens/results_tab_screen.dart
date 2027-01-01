@@ -268,9 +268,7 @@ class _ResultsTabScreenState extends State<ResultsTabScreen> {
           '$_flagged',
           'Flagged',
           color: _flagged > 0 ? AppColors.amberInk : AppColors.text,
-          icon: _flagged > 0
-              ? PhosphorIconsRegular.warningCircle
-              : null,
+          icon: _flagged > 0 ? PhosphorIconsRegular.warningCircle : null,
         ),
       ],
     );

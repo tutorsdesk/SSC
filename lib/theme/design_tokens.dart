@@ -125,6 +125,7 @@ abstract final class AppTypography {
     letterSpacing: .1,
     color: AppColors.text,
   );
+
   /// Card headlines: paper titles, plan names, student names.
   static const cardTitle = TextStyle(
     fontFamily: uiFont,

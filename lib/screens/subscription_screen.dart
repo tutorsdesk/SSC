@@ -642,8 +642,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
         ),
         const SizedBox(height: 12),
         TdPrimaryButton(
-          label:
-              _buying ? 'Starting secure checkout…' : 'Continue to payment',
+          label: _buying ? 'Starting secure checkout…' : 'Continue to payment',
           onPressed: (_buying || selected == null) ? null : _buy,
         ),
       ],

@@ -978,7 +978,8 @@ class _PaperEditorScreenState extends State<PaperEditorScreen> {
   Future<void> _printBlankOmr() async {
     final total = _doc.questionCount;
     if (total <= 0) {
-      _snack('Add a question first — the OMR sheet prints one row per question.');
+      _snack(
+          'Add a question first — the OMR sheet prints one row per question.');
       return;
     }
     try {
