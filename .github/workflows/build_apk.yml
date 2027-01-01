@@ -165,6 +165,12 @@ jobs:
             exit 1
           fi
 
+      - name: Analyzer digest (every finding in one annotation)
+        # Only ~10 annotations survive per step, so a longer report hid its
+        # tail. One annotation carries the whole thing.
+        if: always()
+        run: python3 tool/ci_annotations.py --digest analyze.log
+
       - name: Keep the analyzer log
         # Warnings and infos never fail the gate, so without this the only way
         # to see them is a local SDK. Uploading the log keeps the report of

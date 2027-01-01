@@ -774,7 +774,9 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                               )) {
                                 return;
                               }
-                              if (!mounted) return;
+                              // This callback closes over build's context, not
+                              // State.context, so the guard has to be its own.
+                              if (!context.mounted) return;
                               if (value == 'scan')
                                 await Navigator.push(
                                   context,

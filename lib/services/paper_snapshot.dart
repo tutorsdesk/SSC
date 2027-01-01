@@ -115,20 +115,25 @@ class PaperSnapshot {
     if (p == null) return PaperSnapshot(draft, null);
     List<Map<String, dynamic>> rows(String k) =>
         (p[k] as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+    // A synced question bank can retire an id that a saved draft still points
+    // at. Skip the missing ones: dropping the whole paper threw a StateError
+    // that cost the teacher every question in the draft.
+    final literatureBank = {
+      for (final q in banglaFirstLiteratureQuestions) q.id: q,
+    };
+    final writtenBank = {for (final q in bangla2ndWrittenQuestions) q.id: q};
+    List<T> picked<T>(String key, Map<String, T> bank) => [
+          for (final id in p[key] as List)
+            if (bank[id] != null) bank[id]!,
+        ];
     return PaperSnapshot(
       draft,
       ComposedPaper(
         mcqs: List.unmodifiable(rows('mcqs').map(questionFromJson)),
         saqs: List.unmodifiable(rows('saqs').map(shortQuestionFromJson)),
         cqs: List.unmodifiable(rows('cqs').map(creativeQuestionFromJson)),
-        literature: [
-          for (final id in p['literature'] as List)
-            banglaFirstLiteratureQuestions.firstWhere((q) => q.id == id),
-        ],
-        written: [
-          for (final id in p['written'] as List)
-            bangla2ndWrittenQuestions.firstWhere((q) => q.id == id),
-        ],
+        literature: picked('literature', literatureBank),
+        written: picked('written', writtenBank),
         english: [
           for (final e in rows('english'))
             EnglishSection(

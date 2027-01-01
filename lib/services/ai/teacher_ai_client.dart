@@ -97,12 +97,26 @@ class TeacherAiClient {
         continue;
       }
       if (!line.startsWith('data:')) continue;
-      final data = jsonDecode(line.substring(5).trim()) as Map<String, dynamic>;
-      if (event == 'phase') progress(data['message'] as String);
+      // A proxy error page, a keep-alive comment or a half-flushed chunk can
+      // arrive on this stream. Skipping the unreadable line keeps the request
+      // alive, and the "no complete result" message below still fires if the
+      // whole response was junk; decoding blind threw a raw FormatException.
+      final Map<String, dynamic> data;
+      try {
+        final decoded = jsonDecode(line.substring(5).trim());
+        if (decoded is! Map) continue;
+        data = Map<String, dynamic>.from(decoded);
+      } on FormatException {
+        continue;
+      }
+      if (event == 'phase') {
+        final message = data['message']?.toString() ?? '';
+        if (message.isNotEmpty) progress(message);
+      }
       if (event == 'error') {
         final code = data['code']?.toString() ?? 'AI_ERROR';
         final error = TeacherAiError(
-          data['message'] as String? ?? 'AI request failed.',
+          data['message']?.toString() ?? 'AI request failed.',
           code: code,
         );
         throw TeacherAiError(error.userMessage, code: code);

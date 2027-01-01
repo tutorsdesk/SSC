@@ -666,12 +666,13 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       );
       return;
     }
+    if (!mounted) return;
     final result = await Navigator.of(
       context,
     ).push<String>(MaterialPageRoute(builder: (_) => const OmLiveScanScreen()));
     if (result == null) return;
     if (result == 'system') {
-      _pickPhoto(ImageSource.camera);
+      unawaited(_pickPhoto(ImageSource.camera));
       return;
     }
     await _loadAndScan(result);
@@ -690,7 +691,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _graded = null;
         _overlayJpg = null;
       });
-      _scan(rectified: rectified);
+      unawaited(_scan(rectified: rectified));
     } catch (e) {
       await _problem('Could not load photo', '$e');
     }
@@ -785,7 +786,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           unclear: graded.needsReview.where((r) => r).length,
         );
       });
-      _loadHistory();
+      unawaited(_loadHistory());
     } on OmDecodeException catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -1401,6 +1402,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     await OmrStore.saveLastScan(_lastScanConfig().toJson());
     _session ??= _newSession();
     _refreshPill();
+    if (!mounted) return;
     setState(() => _batchMode = true);
     final result = await Navigator.of(context).push<Object?>(
       MaterialPageRoute(
@@ -1839,7 +1841,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     var current = record;
     OmScanRecord? filed;
 
-    while (mounted) {
+    while (true) {
+      if (!mounted) return filed;
       final result = _liveResults[current.id];
       if (result == null) return filed;
       final outcome = await reviewOmrSheet(
@@ -1981,7 +1984,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                 context,
                 PremiumFeature.omrScanner,
               )) return;
-              if (!mounted) return;
+              if (!context.mounted) return;
               await Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const OMrAnalyticsScreen()),
               );
@@ -2550,7 +2553,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       for (final r in _history) {
                         await OmrStore.deleteRecord(r.id);
                       }
-                      _loadHistory();
+                      await _loadHistory();
                     },
                     child: const Text('Clear all'),
                   ),
@@ -2621,7 +2624,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       IconButton(
                         onPressed: () async {
                           await OmrStore.deleteRecord(r.id);
-                          _loadHistory();
+                          await _loadHistory();
                         },
                         icon: const AppDuotoneIcon(
                           PhosphorIcons.trashDuotone,
