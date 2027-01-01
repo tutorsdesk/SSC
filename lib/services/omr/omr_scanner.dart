@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:image/image.dart' as img;
 
 import 'omr_geometry.dart';
+import 'omr_qr.dart';
 
 /// Argument bundle for running [OMrScanner.scan] via [compute] —
 /// `compute` sends a single message across the isolate boundary.
@@ -106,6 +107,14 @@ class OmScanResult {
   /// (already cropped) and failed reads.
   final Uint8List? rectifiedJpeg;
 
+  /// The QR block printed in the sheet's header, as decoded (`td1:…`), or
+  /// null when the sheet carries none or it could not be read. The batch
+  /// scanner uses it to recognise the exam a stack of sheets belongs to.
+  final String? qrText;
+
+  /// The decoded payload, when there is one.
+  OmQrPayload? get qr => qrText == null ? null : OmQrPayload.parse(qrText!);
+
   OmScanResult._({
     this.correctedIndices = const [],
     required this.total,
@@ -126,6 +135,7 @@ class OmScanResult {
     this.rectifiedJpeg,
     this.needsReview = const [],
     this.panelShifts = const {},
+    this.qrText,
   });
 
   /// True when question [index] (0-based) should be reviewed by the tutor.
@@ -182,6 +192,7 @@ class OmScanResult {
       inkDiag: inkDiag,
       rectifiedJpeg: rectifiedJpeg,
       panelShifts: panelShifts,
+      qrText: qrText,
       // A teacher override is an explicit decision: its flag is cleared.
       needsReview: [
         for (var i = 0; i < next.length; i++)
@@ -1109,6 +1120,12 @@ class OMrScanner {
     // The global fit is exact on the four marks and only approximate
     // between them; every printed panel gets its own clamped (dx, dy),
     // correlated on the printed circle rims (see _refinePanel).
+    // The printed QR block names the paper this sheet came from (omr_qr).
+    // Reading it costs a few thousand byte reads on the work grid and is
+    // allowed to fail: an older print simply has no block.
+    final qrPayload = OmQrReader.read(pixels, w, h, hom);
+    if (qrPayload != null) dbg['qr'] = qrPayload.text;
+
     final panelShifts = <String, List<double>>{};
     final shiftLog = <String>[];
     {
@@ -1260,6 +1277,7 @@ class OMrScanner {
       debug: dbg,
       rectifiedJpeg: rectifiedCrop,
       panelShifts: panelShifts,
+      qrText: qrPayload?.text,
     );
   }
 

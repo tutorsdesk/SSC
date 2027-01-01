@@ -18,6 +18,7 @@ import '../data/question_figure.dart';
 import '../data/questions_data.dart';
 import 'app_settings.dart';
 import 'omr/omr_geometry.dart';
+import 'omr/omr_qr.dart';
 import '../theme/design_tokens.dart';
 import 'mcq_stimulus.dart';
 
@@ -516,6 +517,7 @@ class PaperPdf {
     bool mathCqThreePart = false,
     String? subjectCode,
     String? setCode,
+    String? paperId,
   }) async {
     await _loadFonts();
     return _renderPages(
@@ -542,6 +544,7 @@ class PaperPdf {
       mathCqThreePart: mathCqThreePart,
       subjectCode: subjectCode,
       setCode: setCode,
+      paperId: paperId,
     );
   }
 
@@ -587,6 +590,7 @@ class PaperPdf {
     bool mathCqThreePart = false,
     String? subjectCode,
     String? setCode,
+    String? paperId,
   }) async {
     // Decode every picture up front. paintFig is synchronous, so images have
     // to be ready before any drawing starts.
@@ -1654,6 +1658,7 @@ class PaperPdf {
           total: mcqs.length,
           subjectCode: subjectCode,
           setCode: setCode,
+          paperId: paperId,
         ),
       );
     }
@@ -1979,6 +1984,7 @@ class PaperPdf {
     required int total,
     String? subjectCode,
     String? setCode,
+    String? paperId,
   }) async {
     await _loadFonts();
     final geo = OMrGeometry(total.clamp(1, 100).toInt());
@@ -2097,10 +2103,14 @@ class PaperPdf {
 
     // Header band — fixed geometry, title shrinks to fit one line.
     final titleText = title.trim().isEmpty ? 'Question Paper' : title.trim();
+    // The QR block owns the right end of the header band, so the title and
+    // the guideline line stop short of it (the gap is the code's quiet
+    // zone — no other ink comes within four modules of it).
+    final headerW = OmQrLayout.left - OMrGeometry.margin - 12 * _k;
     var titleSize = 14.0;
     var titlePainter = makePainter(titleText, titleSize, isBold: true)
       ..layout();
-    while (titlePainter.width > OMrGeometry.contentW && titleSize > 9.5) {
+    while (titlePainter.width > headerW && titleSize > 9.5) {
       titleSize -= 0.5;
       titlePainter = makePainter(titleText, titleSize, isBold: true)..layout();
     }
@@ -2112,15 +2122,44 @@ class PaperPdf {
       'নির্ধারিত স্থান ব্যতীত কোনো দাগ বা লেখা করা যাবে না। কালো বল-পয়েন্ট কলমে বৃত্ত ভরাট করো।',
       8.2,
       isBold: true,
-    )..layout(maxWidth: OMrGeometry.contentW);
+    )..layout(maxWidth: headerW);
     subtitle.paint(canvas, Offset(OMrGeometry.margin, OMrGeometry.subtitleTop));
     canvas.drawLine(
       Offset(OMrGeometry.margin, OMrGeometry.ruleY),
-      Offset(sw - OMrGeometry.margin, OMrGeometry.ruleY),
+      Offset(OmQrLayout.left - 6 * _k, OMrGeometry.ruleY),
       Paint()
         ..color = ink
         ..strokeWidth = 1.2 * _k,
     );
+
+    // ── QR identity block (see omr_qr.dart) ──
+    // The sheet carries its own paper, question count and set, so a camera
+    // pointed at the wrong stack cannot grade it against another key.
+    final qrSet = omrSetIndex(setCode);
+    final qrPayload = (paperId == null || paperId.isEmpty)
+        ? OmQrPayload.forTitle(titleText, total: geo.total, setIndex: qrSet)
+        : OmQrPayload.forPaper(paperId, total: geo.total, setIndex: qrSet);
+    final qrMatrix = OmQrMatrix.encode(qrPayload.text);
+    if (qrMatrix != null) {
+      final module = OmQrLayout.size / qrMatrix.size;
+      final qrInk = Paint()..color = const Color(0xFF000000);
+      for (var row = 0; row < qrMatrix.size; row++) {
+        for (var col = 0; col < qrMatrix.size; col++) {
+          if (!qrMatrix.modules[row][col]) continue;
+          canvas.drawRect(
+            Rect.fromLTWH(
+              OmQrLayout.pageRect.left + col * module,
+              OmQrLayout.pageRect.top + row * module,
+              // A hair of overlap stops a printer's own rounding from
+              // leaving a white seam between two dark modules.
+              module + 0.15,
+              module + 0.15,
+            ),
+            qrInk,
+          );
+        }
+      }
+    }
 
     // ── Question boxes (one per column of OMrGeometry) ─────────────
     var placed = 0;
@@ -2328,6 +2367,7 @@ class PaperPdf {
     required int total,
     String? subjectCode,
     String? setCode,
+    String? paperId,
     int copies = 1,
   }) async {
     final page = (await renderOmrSheetPages(
@@ -2335,6 +2375,7 @@ class PaperPdf {
       total: total,
       subjectCode: subjectCode,
       setCode: setCode,
+      paperId: paperId,
     ))
         .first;
     final doc = pw.Document();
