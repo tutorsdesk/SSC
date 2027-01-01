@@ -908,7 +908,7 @@ class _OmLiveScanScreenState extends State<OmLiveScanScreen>
     );
   }
 
-  Widget _round(IconData icon, VoidCallback onTap, {String? label}) =>
+  Widget _round(Object icon, VoidCallback onTap, {String? label}) =>
       GestureDetector(
         onTap: onTap,
         child: Container(

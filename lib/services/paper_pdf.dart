@@ -18,6 +18,7 @@ import '../data/question_figure.dart';
 import '../data/questions_data.dart';
 import 'app_settings.dart';
 import 'omr/omr_batch.dart';
+import 'omr/omr_store.dart';
 import 'omr/omr_geometry.dart';
 import 'omr/omr_qr.dart';
 import '../theme/design_tokens.dart';
