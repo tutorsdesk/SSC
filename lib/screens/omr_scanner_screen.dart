@@ -1697,17 +1697,71 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
 
   /// Re-opens one flagged sheet in the tap-to-correct editor and files the
   /// correction. Clean sheets are never opened this way.
+  ///
+  /// The review screen shows "n of m unclear" and walks the queue: tapping
+  /// Next Unclear opens the following flagged sheet without coming back to
+  /// the class list first. The callback still returns once, with the last
+  /// sheet that was filed.
   Future<OmScanRecord?> _fixFromReview(OmScanRecord record) async {
-    final result = _liveResults[record.id];
-    if (result == null) return null;
-    final fixed = await reviewOmrSheet(
-      context,
-      result,
-      title: _roster == null
-          ? 'Roll ${omRollText(record.roll)}'
-          : _roster!.labelFor(record.roll),
-    );
-    if (fixed == null || !mounted) return null;
+    final queue = _unclearQueue();
+    var at = queue.indexWhere((r) => r.id == record.id);
+    var current = record;
+    OmScanRecord? filed;
+
+    while (mounted) {
+      final result = _liveResults[current.id];
+      if (result == null) return filed;
+      final outcome = await reviewOmrSheet(
+        context,
+        result,
+        title: _roster == null
+            ? 'Roll ${omRollText(current.roll)}'
+            : _roster!.labelFor(current.roll),
+        subtitle: _examSubtitle(),
+        // A sheet opened outside the queue (a clean one, or one whose live
+        // read is gone) gets no counter and a plain Done.
+        unclearIndex: at < 0 ? 0 : at + 1,
+        unclearTotal: at < 0 ? 0 : queue.length,
+      );
+      if (outcome == null || !mounted) return filed;
+      filed = await _fileCorrection(current, outcome.result);
+      if (outcome.action == OmReviewAction.done) return filed;
+      if (at < 0 || at + 1 >= queue.length) return filed;
+      at++;
+      current = queue[at];
+    }
+    return filed;
+  }
+
+  /// The flagged sheets of the sitting, in class-list order: the queue the
+  /// review screen counts through.
+  List<OmScanRecord> _unclearQueue() {
+    final session = _session;
+    if (session == null) return const [];
+    return [
+      for (final r in session.records)
+        if (OmSheetFlags.needsReview(r, prefill: AppSettings.omrPrefill)) r,
+    ];
+  }
+
+  /// Exam line under the student's name in the review header.
+  String _examSubtitle() {
+    final session = _session;
+    if (session == null) return 'OMR sheet review';
+    final title = session.paperTitle.isEmpty
+        ? 'OMR sheet review'
+        : session.paperTitle;
+    return session.batchName.isEmpty
+        ? title
+        : '$title · ${session.batchName}';
+  }
+
+  /// Grades a corrected read, redraws its overlay and files it over the
+  /// original record in history and in the sitting.
+  Future<OmScanRecord?> _fileCorrection(
+    OmScanRecord record,
+    OmScanResult fixed,
+  ) async {
     final graded =
         OMrScanner.grade(fixed, record.key.isEmpty ? _key : record.key);
     final overlay = await _buildOverlay(
@@ -2944,10 +2998,11 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           context,
           res,
           title: 'Review sheet $idx of ${picked.length}',
+          subtitle: _examSubtitle(),
         );
         if (reviewed == null) continue;
         if (!mounted) return;
-        res = reviewed;
+        res = reviewed.result;
         final g = OMrScanner.grade(res, _key);
         final rec = _recordOf(res, g);
         // Overlay for the batch review (swipe through every sheet).

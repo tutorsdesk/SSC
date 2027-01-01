@@ -46,6 +46,10 @@ class TdCard extends StatelessWidget {
   final VoidCallback? onTap;
   final Color? color;
   final bool highlighted;
+
+  /// Rim colour for a card that is not emerald (an amber "needs a look" card).
+  /// Defaults to the emerald rim of [highlighted], then the hairline.
+  final Color? borderColor;
   final double radius;
 
   const TdCard({
@@ -56,6 +60,7 @@ class TdCard extends StatelessWidget {
     this.onTap,
     this.color,
     this.highlighted = false,
+    this.borderColor,
     this.radius = AppRadii.card,
   });
 
@@ -72,8 +77,9 @@ class TdCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(radius),
           color: color ?? AppColors.surface,
           border: Border.all(
-            color: highlighted ? AppColors.emerald : AppColors.hairline,
-            width: highlighted ? 1.2 : 1,
+            color: borderColor ??
+                (highlighted ? AppColors.emerald : AppColors.hairline),
+            width: borderColor != null || highlighted ? 1.2 : 1,
           ),
           boxShadow: AppShadows.card,
         ),
@@ -127,18 +133,28 @@ class TdPillButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onTap;
 
+  /// Emerald fill instead of the white outline — for the one commit action on
+  /// a card (Save, Apply, Continue).
+  final bool filled;
+
   const TdPillButton({
     super.key,
     required this.label,
     required this.icon,
     this.onTap,
+    this.filled = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
+    final ink = filled
+        ? (enabled ? AppColors.onColor : AppColors.muted)
+        : (enabled ? AppColors.text : AppColors.disabled);
     return Material(
-      color: AppColors.surface,
+      color: filled
+          ? (enabled ? AppColors.emerald : AppColors.progressTrack)
+          : AppColors.surface,
       borderRadius: BorderRadius.circular(AppRadii.pill),
       child: InkWell(
         onTap: onTap,
@@ -148,23 +164,16 @@ class TdPillButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadii.pill),
-            border: Border.all(color: AppColors.hairline),
+            border: Border.all(
+              color: filled ? Colors.transparent : AppColors.hairline,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TdIcon(
-                icon,
-                size: 13,
-                color: enabled ? AppColors.text : AppColors.disabled,
-              ),
+              TdIcon(icon, size: 13, color: ink),
               const SizedBox(width: 5),
-              Text(
-                label,
-                style: AppTypography.pill.copyWith(
-                  color: enabled ? AppColors.text : AppColors.disabled,
-                ),
-              ),
+              Text(label, style: AppTypography.pill.copyWith(color: ink)),
             ],
           ),
         ),

@@ -566,12 +566,14 @@ class _OmBatchReviewScreenState extends State<OmBatchReviewScreen> {
   /// original in history.
   Future<OmScanRecord?> _fixSaved(OmScanRecord record) async {
     final seeded = OmScanResult.fromRecord(record);
-    final fixed = await reviewOmrSheet(
+    final reviewed = await reviewOmrSheet(
       context,
       seeded,
       title: _roster == null ? 'Roll ${omRollText(record.roll)}' : _who(record),
+      subtitle: widget.session.paperTitle,
     );
-    if (fixed == null || !mounted) return null;
+    if (reviewed == null || !mounted) return null;
+    final fixed = reviewed.result;
     final key = record.key.isEmpty ? widget.session.key : record.key;
     final graded = OMrScanner.grade(fixed, key);
     final corrected = correctRecord(record, fixed, graded, prefill: _prefill);

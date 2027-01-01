@@ -98,6 +98,18 @@ void main() {
       }
     });
 
+    test('the sheet review is the mock, not a Material form', () {
+      final review = source('lib/widgets/omr_answer_review.dart');
+      // Header, grading card, amber digit fixer, queue-aware bottom action.
+      expect(review.contains('TdTopBar('), isTrue);
+      expect(review.contains('appBar: AppBar('), isFalse);
+      expect(review.contains('Review Grading'), isTrue);
+      expect(review.contains("'Next Unclear'"), isTrue);
+      expect(review.contains('filled: true'), isTrue);
+      // The one emerald action per card is the Save, never a Material Filled.
+      expect(review.contains('FilledButton('), isFalse);
+    });
+
     test('home no longer duplicates the workspace tiles', () {
       final home = source('lib/screens/teacher_home_screen.dart');
       expect(home.contains('BUY PLANS'), isFalse);
