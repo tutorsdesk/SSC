@@ -6,7 +6,6 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../controllers/paper_controller.dart';
-import '../models/paper_draft.dart';
 import '../models/subscription_entitlement.dart';
 import '../navigation/app_routes.dart';
 import '../services/app_settings.dart';

@@ -50,7 +50,7 @@ void main() {
   });
 
   test('one damaged record does not hide the good ones', () async {
-    await SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({});
     await OmrStore.addRecord(record());
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('omr_scan_history_account_a')!;

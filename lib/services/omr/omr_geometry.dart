@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
 /// Deterministic geometry of the Tutor's Desk OMR sheet.

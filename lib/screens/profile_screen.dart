@@ -3,11 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../models/subscription_entitlement.dart';
-import '../services/app_style.dart';
 import '../services/auth_service.dart';
 import '../services/subscription_state.dart';
 import '../theme/app_theme.dart';
-import '../theme/design_tokens.dart';
 import '../view_models/subscription_view_model.dart';
 import '../widgets/animations.dart';
 import '../widgets/auth_widgets.dart';

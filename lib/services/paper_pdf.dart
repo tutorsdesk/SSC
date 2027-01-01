@@ -1244,8 +1244,8 @@ class PaperPdf {
       final t2 = makePainter('বিষয় কোডঃ', 9);
       t2.layout(maxWidth: rightW - 10 * _k);
       t2.paint(canvas, Offset(rx + 4 * _k, y + 4 * _k));
-      if (subjectCode != null && subjectCode!.isNotEmpty) {
-        final c1 = makePainter(_safe(subjectCode!), 9.5, isBold: true);
+      if (subjectCode != null && subjectCode.isNotEmpty) {
+        final c1 = makePainter(_safe(subjectCode), 9.5, isBold: true);
         c1.layout();
         c1.paint(
           canvas,
@@ -1258,8 +1258,8 @@ class PaperPdf {
       final t3 = makePainter('সেট কোডঃ', 9);
       t3.layout(maxWidth: rightW - 10 * _k);
       t3.paint(canvas, Offset(rx + 4 * _k, y + h - t3.height - 4 * _k));
-      if (setCode != null && setCode!.isNotEmpty) {
-        final c2 = makePainter(_safe(setCode!), 10.5, isBold: true);
+      if (setCode != null && setCode.isNotEmpty) {
+        final c2 = makePainter(_safe(setCode), 10.5, isBold: true);
         c2.layout();
         c2.paint(
           canvas,
@@ -2850,7 +2850,7 @@ class PaperPdf {
       }
       final r = sorted[i];
       final labels = OmSheetFlags.panelLabels(r, prefill: prefill);
-      final name = hasNames ? (names![omRollKey(r.roll)] ?? '') : '';
+      final name = hasNames ? (names[omRollKey(r.roll)] ?? '') : '';
       final note = [
         if (hasNames && name.isEmpty) 'রোস্টারে নেই',
         ...labels,

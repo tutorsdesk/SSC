@@ -15,12 +15,10 @@ linter:
     - unnecessary_null_checks
     - cast_nullable_to_non_nullable
     - collection_methods_unrelated_type
-    - iterable_contains_unrelated_type
     - unrelated_type_equality_checks
     - test_types_in_equals
     # Control flow / swallowed failures.
     - avoid_empty_else
-    - avoid_returning_null_for_future
     - empty_catches
     - throw_in_finally
     - unnecessary_statements
