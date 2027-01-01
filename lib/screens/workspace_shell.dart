@@ -27,10 +27,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   late int _index = widget.initialIndex.clamp(0, 3).toInt();
 
   late final List<Widget> _pages = <Widget>[
-    TeacherHomeScreen(
-      embedded: true,
-      onNavigate: _select,
-    ),
+    // Home is the one tab that switches tabs itself (See all → Papers).
+    TeacherHomeScreen(embedded: true, onNavigate: _select),
     const PapersLibraryScreen(embedded: true),
     const ResultsTabScreen(),
     const MoreTabScreen(),
@@ -55,7 +53,15 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
               child: SafeArea(
                 top: false,
                 bottom: !desktop,
-                child: IndexedStack(index: _index, children: _pages),
+                child: IndexedStack(
+                  index: _index,
+                  children: [
+                    for (var i = 0; i < _pages.length; i++)
+                      // Tabs refresh on the visible transition (Results reloads
+                      // the history the moment it is shown again).
+                      TdTabScope(visible: i == _index, child: _pages[i]),
+                  ],
+                ),
               ),
             ),
           ],

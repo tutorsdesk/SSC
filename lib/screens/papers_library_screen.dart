@@ -3,19 +3,18 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import '../widgets/app_icon.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../models/paper_document.dart';
-import '../models/subject_info.dart';
 import '../services/paper_document_store.dart';
 import '../services/paper_library.dart';
 import '../services/subscription_guard.dart';
 import '../models/subscription_entitlement.dart';
 import '../widgets/problem_dialog.dart';
 import '../theme/design_tokens.dart';
+import '../widgets/add_paper_dialog.dart';
 import '../widgets/td_ui.dart';
 import 'omr_scanner_screen.dart';
 import 'saved_paper_screen.dart';
@@ -50,6 +49,11 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   String _query = '';
   final TextEditingController _search = TextEditingController();
 
+  /// Search focus is never taken automatically: the tab opens with the
+  /// keyboard down, and tapping anywhere off the field dismisses it.
+  final FocusNode _searchFocus = FocusNode();
+  bool _wasVisible = true;
+
   @override
   void initState() {
     super.initState();
@@ -62,7 +66,16 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
+    _searchFocus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TdTabScope.isVisible(context) ?? true;
+    if (!visible && _wasVisible) _searchFocus.unfocus();
+    _wasVisible = visible;
   }
 
   @override
@@ -488,7 +501,12 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
     );
   }
 
-  Widget _list() => RefreshIndicator(
+  Widget _list() => GestureDetector(
+        // A tap on the page, not on a card, closes the keyboard. Cards keep
+        // their own taps; drags still scroll the list.
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: RefreshIndicator(
         color: AppColors.emerald,
         backgroundColor: AppColors.surface,
         onRefresh: _reload,
@@ -505,6 +523,7 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
             const SizedBox(height: 14),
             TdSearchField(
               controller: _search,
+              focusNode: _searchFocus,
               hint: 'Search question papers…',
               onChanged: (value) =>
                   setState(() => _query = value.trim().toLowerCase()),
@@ -515,6 +534,7 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
             ..._cards(),
           ],
         ),
+      ),
       );
 
   Widget _header() => Row(
@@ -631,113 +651,24 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
   // ── Added tab (photos / PDFs — unchanged behaviour) ─────────────
 
   Future<void> _addDialog() async {
-    final titleCtrl = TextEditingController();
-    final otherSubjectCtrl = TextEditingController();
-    String subject = allSubjects.first.bengaliName;
-    final yearCtrl = TextEditingController(text: '2026');
-    const other = 'অন্যান্য';
-    final formKey = GlobalKey<FormState>();
-
-    await showDialog(
+    final draft = await showDialog<AddPaperDraft>(
       context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setDialog) => AlertDialog(
-          title: const Text('নতুন প্রশ্নপত্র যোগ করো'),
-          content: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: titleCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'শিরোনাম (যেমন: মডেল পরীক্ষা ১ — গণিত)',
-                    ),
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? 'Enter a title'
-                        : null,
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: subject,
-                    decoration: const InputDecoration(labelText: 'বিষয়'),
-                    items: [...allSubjects.map((s) => s.bengaliName), other]
-                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                        .toList(),
-                    onChanged: (v) => setDialog(() => subject = v ?? subject),
-                  ),
-                  if (subject == other) ...[
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: otherSubjectCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'বিষয়ের নাম',
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: yearCtrl,
-                    decoration: const InputDecoration(labelText: 'বছর'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: const Text('Cancel'),
-            ),
-            FilledButton.icon(
-              icon: const AppDuotoneIcon(
-                PhosphorIcons.cameraDuotone,
-                color: AppColors.onColor,
-                secondaryColor: AppColors.light,
-                size: 18,
-              ),
-              label: const Text('From photos'),
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                Navigator.pop(c);
-                await _addFromPhotos(
-                  title: titleCtrl.text.trim(),
-                  subject: subject == other
-                      ? (otherSubjectCtrl.text.trim().isEmpty
-                          ? 'অন্যান্য'
-                          : otherSubjectCtrl.text.trim())
-                      : subject,
-                  year: yearCtrl.text.trim(),
-                );
-              },
-            ),
-            FilledButton.icon(
-              icon: const AppDuotoneIcon(
-                PhosphorIcons.filePdfDuotone,
-                color: AppColors.onColor,
-                secondaryColor: AppColors.light,
-                size: 18,
-              ),
-              label: const Text('From PDF'),
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                Navigator.pop(c);
-                await _addFromPdf(
-                  title: titleCtrl.text.trim(),
-                  subject: subject == other
-                      ? (otherSubjectCtrl.text.trim().isEmpty
-                          ? 'অন্যান্য'
-                          : otherSubjectCtrl.text.trim())
-                      : subject,
-                  year: yearCtrl.text.trim(),
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => const AddPaperDialog(),
     );
+    if (draft == null || !mounted) return;
+    if (draft.fromPhotos) {
+      await _addFromPhotos(
+        title: draft.title,
+        subject: draft.subject,
+        year: draft.year,
+      );
+    } else {
+      await _addFromPdf(
+        title: draft.title,
+        subject: draft.subject,
+        year: draft.year,
+      );
+    }
   }
 
   Future<void> _addFromPhotos({

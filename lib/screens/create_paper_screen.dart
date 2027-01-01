@@ -326,6 +326,14 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
       );
       return;
     }
+    if (step == 1 && !_continueAllowed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Choose at least one chapter, or tap All chapters.'),
+        ),
+      );
+      return;
+    }
     if (step == 2) {
       if (c.paper == null && !await c.generate()) return;
       // Reaching Review questions is the successful-generation boundary. Only
@@ -695,7 +703,11 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                           ),
                         const Spacer(),
                         FilledButton.icon(
-                          onPressed: c.busy || !c.initialized ? null : next,
+                          onPressed: c.busy ||
+                                  !c.initialized ||
+                                  !_continueAllowed
+                              ? null
+                              : next,
                           icon: c.busy
                               ? const SizedBox(
                                   width: 16,
@@ -797,6 +809,36 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
         ),
       );
 
+  /// Chapter titles print as `অধ্যায় ১: …`. The Bengali UI family is asked
+  /// for a medium weight instead of the theme's heavy one: a synthetic bold
+  /// fallback distorts `১` next to `২ ৩ ৪`, which is what made the numerals
+  /// look wrong.
+  static const TextStyle _chapterStyle = TextStyle(
+    fontFamily: AppTypography.uiFont,
+    fontSize: 14,
+    fontWeight: FontWeight.w500,
+    height: 1.35,
+    color: AppColors.text,
+  );
+
+  bool get _allChaptersChosen =>
+      c.chapters.isNotEmpty && c.draft.chapters.length >= c.chapters.length;
+
+  void _toggleAllChapters() {
+    c.update(
+      c.draft.copyWith(
+        chapters: _allChaptersChosen ? const <String>[] : [...c.chapters],
+      ),
+    );
+  }
+
+  /// The Chapters step cannot be skipped by accident: Continue stays disabled
+  /// until at least one chapter (or All chapters) is chosen.
+  bool get _continueAllowed {
+    if (step != 1 || c.draft.format == PaperFormat.board) return true;
+    return c.draft.chapters.isNotEmpty;
+  }
+
   Widget subjectStep() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -894,11 +936,40 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
             ),
           if (c.draft.format != PaperFormat.board) ...[
             const SizedBox(height: 20),
-            Text('Chapters', style: Theme.of(context).textTheme.titleLarge),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Chapters',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.text,
+                    ),
+                  ),
+                ),
+                if (c.chapters.isNotEmpty)
+                  TdChip(
+                    label: 'All chapters',
+                    selected: _allChaptersChosen,
+                    onTap: _toggleAllChapters,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 2),
             Text(
-              c.draft.format == PaperFormat.chapter
-                  ? 'Select at least one chapter.'
-                  : 'Leave all unchecked to use the whole bank.',
+              c.draft.chapters.isEmpty
+                  ? 'Tick at least one chapter, or tap All chapters.'
+                  : c.draft.format == PaperFormat.chapter
+                      ? '${c.draft.chapters.length} of ${c.chapters.length} '
+                          'chapters selected.'
+                      : 'Questions come from the ticked chapters only.',
+              style: TextStyle(
+                fontSize: 12.4,
+                color: c.draft.chapters.isEmpty
+                    ? AppColors.amberInk
+                    : AppColors.muted,
+              ),
             ),
             if (c.chapters.isEmpty)
               const OperationNotice(
@@ -907,7 +978,7 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
             for (final ch in c.chapters)
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(ch),
+                title: Text(ch, style: _chapterStyle),
                 value: c.draft.chapters.contains(ch),
                 onChanged: (selected) {
                   final next = [...c.draft.chapters];

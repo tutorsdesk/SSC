@@ -87,7 +87,7 @@ class OmrAnswerReview extends StatelessWidget {
             onSaved: (reg) => onChanged(result.corrected(registration: reg)),
           ),
           const SizedBox(height: AppSpacing.lg),
-          for (var i = 0; i < result.total; i++) _row(i),
+          _questionBand(),
           const SizedBox(height: AppSpacing.sm),
           const Text(
             'Ink gap is the darkest bubble minus the next darkest. It is a '
@@ -97,6 +97,67 @@ class OmrAnswerReview extends StatelessWidget {
         ],
       );
 
+  /// Questions side by side, five to a column, scrolling left → right.
+  ///
+  /// A 30-question sheet used to be 30 tall cards — a teacher checking a class
+  /// set scrolled down forever. Swiping across columns keeps the whole paper
+  /// one gesture wide, and the cards stay small enough that five fit on a
+  /// phone screen.
+  Widget _questionBand() {
+    const perColumn = 5;
+    const width = 286.0;
+    final columns = <List<int>>[];
+    for (var i = 0; i < result.total; i += perColumn) {
+      columns.add([
+        for (var j = i; j < i + perColumn && j < result.total; j++) j,
+      ]);
+    }
+    if (columns.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Text(
+              'Questions',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
+            ),
+            const Spacer(),
+            if (columns.length > 1)
+              const Text(
+                'swipe for the rest ›',
+                style: TextStyle(fontSize: 11.4, color: AppColors.muted),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          key: const Key('omr-review-hgrid'),
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var c = 0; c < columns.length; c++) ...[
+                if (c > 0) const SizedBox(width: 10),
+                SizedBox(
+                  width: width,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [for (final i in columns[c]) _row(i)],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _row(int i) {
     final inks = i < result.inks.length ? result.inks[i] : const <double>[];
     final sorted = List<double>.of(inks)..sort((a, b) => b.compareTo(a));
@@ -104,112 +165,101 @@ class OmrAnswerReview extends StatelessWidget {
     final uncertain = omQuestionUnclear(result, i);
     final corrected = result.correctedIndices.contains(i);
     final flagged = uncertain && !corrected;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-      child: TdCard(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        color: flagged ? AppColors.amberFill : null,
-        borderColor: flagged ? AppColors.amberBorder : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+      decoration: BoxDecoration(
+        color: flagged ? AppColors.amberFill : AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        border: Border.all(
+          color: flagged ? AppColors.amberBorder : AppColors.hairline,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Q${i + 1}',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: flagged ? AppColors.amberInk : AppColors.text,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'gap ${gap.toStringAsFixed(2)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.6,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ),
+              TdInlinePill(
+                corrected
+                    ? 'Corrected'
+                    : flagged
+                        ? 'Review'
+                        : 'Clear',
+                tone: corrected
+                    ? TdTone.emerald
+                    : flagged
+                        ? TdTone.amber
+                        : TdTone.neutral,
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (final answer in [0, 1, 2, 3, -1, -2])
+                TdChip(
+                  label: answer == -1
+                      ? 'Blank'
+                      : answer == -2
+                          ? 'Dbl'
+                          : _omOptionLabels[answer],
+                  selected: result.answers[i] == answer,
+                  onTap: () {
+                    final next = List<int>.of(result.answers)..[i] = answer;
+                    onChanged(result.corrected(answers: next));
+                  },
+                ),
+            ],
+          ),
+          if (inks.length == 4) ...[
+            const SizedBox(height: 7),
             Row(
               children: [
-                Text(
-                  'Question ${i + 1}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.text,
-                  ),
-                ),
-                const Spacer(),
-                TdInlinePill(
-                  corrected
-                      ? 'Corrected'
-                      : flagged
-                          ? 'Review'
-                          : 'Clear',
-                  tone: corrected
-                      ? TdTone.emerald
-                      : flagged
-                          ? TdTone.amber
-                          : TdTone.neutral,
-                  icon: corrected
-                      ? PhosphorIconsRegular.pencilSimple
-                      : flagged
-                          ? PhosphorIconsRegular.warning
-                          : PhosphorIconsRegular.checkCircle,
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              corrected
-                  ? 'Teacher corrected · ink gap ${gap.toStringAsFixed(2)}'
-                  : flagged
-                      ? 'Needs a look · ink gap ${gap.toStringAsFixed(2)}'
-                      : 'Clear mark · ink gap ${gap.toStringAsFixed(2)}',
-              style: TextStyle(
-                fontSize: 12,
-                color: flagged ? AppColors.amberInk : AppColors.muted,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final answer in [0, 1, 2, 3, -1, -2])
-                  TdChip(
-                    label: answer == -1
-                        ? 'Blank'
-                        : answer == -2
-                            ? 'Double'
-                            : _omOptionLabels[answer],
-                    selected: result.answers[i] == answer,
-                    onTap: () {
-                      final next = List<int>.of(result.answers)..[i] = answer;
-                      onChanged(result.corrected(answers: next));
-                    },
-                  ),
-              ],
-            ),
-            if (inks.length == 4) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  for (var o = 0; o < 4; o++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Column(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(3),
-                              child: LinearProgressIndicator(
-                                value: inks[o].clamp(0.0, 1.0).toDouble(),
-                                backgroundColor: AppColors.progressTrack,
-                                color: AppColors.emeraldMid,
-                                minHeight: 3,
-                              ),
-                            ),
-                            Text(
-                              '${_omOptionLabels[o]} '
-                              '${(inks[o] * 100).round()}% ink',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: AppColors.muted,
-                              ),
-                            ),
-                          ],
+                for (var o = 0; o < 4; o++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 3),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: inks[o].clamp(0.0, 1.0).toDouble(),
+                          backgroundColor: AppColors.progressTrack,
+                          color: inks[o] >= 0.5
+                              ? AppColors.emeraldMid
+                              : AppColors.hairline,
+                          minHeight: 3,
                         ),
                       ),
                     ),
-                ],
-              ),
-            ],
+                  ),
+              ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

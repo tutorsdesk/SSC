@@ -10,6 +10,7 @@ import '../services/omr/omr_store.dart';
 import '../theme/app_theme.dart';
 import '../theme/design_tokens.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/td_ui.dart';
 
 /// Opens the class-roster editor for [batchName] (empty to start a new one)
 /// and returns the saved roster, or null when the teacher backed out.
@@ -25,9 +26,16 @@ Future<OmRoster?> showOmRosterEditor(
       isScrollControlled: true,
       backgroundColor: Colors.white,
       showDragHandle: true,
-      builder: (_) => FractionallySizedBox(
-        heightFactor: 0.94,
-        child: OmRosterEditor(initialBatch: batchName),
+      // The paste box sits low in the sheet, so the keyboard must shorten the
+      // visible area instead of covering it (isScrollControlled + viewInsets).
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: FractionallySizedBox(
+          heightFactor: 0.94,
+          child: OmRosterEditor(initialBatch: batchName),
+        ),
       ),
     );
 
@@ -298,15 +306,16 @@ class _OmRosterEditorState extends State<OmRosterEditor> {
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Import CSV',
-                  onPressed: _importCsv,
-                  icon: const AppIcon(PhosphorIcons.fileText, size: 20),
+                TdIconButton(
+                  icon: PhosphorIconsRegular.fileText,
+                  tooltip: 'Import a CSV roster (roll, name)',
+                  onTap: _importCsv,
                 ),
-                IconButton(
+                const SizedBox(width: 4),
+                TdIconButton(
+                  icon: PhosphorIconsRegular.x,
                   tooltip: 'Close',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const AppIcon(PhosphorIcons.x, size: 18),
+                  onTap: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
@@ -332,7 +341,7 @@ class _OmRosterEditorState extends State<OmRosterEditor> {
                         'every exam the batch sits.',
                         style: TextStyle(fontSize: 11, color: AppTheme.muted),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 18),
                       const Text(
                         'Paste a list',
                         style: TextStyle(
@@ -347,19 +356,27 @@ class _OmRosterEditorState extends State<OmRosterEditor> {
                         'ignored, Bengali digits welcome.',
                         style: TextStyle(fontSize: 11, color: AppTheme.muted),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 10),
                       TextField(
                         controller: _paste,
                         minLines: 3,
                         maxLines: 6,
                         style: const TextStyle(fontSize: 13),
+                        // Selection and paste handles need air above the
+                        // instructions, and the field itself must clear the
+                        // keyboard when it takes focus.
+                        scrollPadding: const EdgeInsets.only(bottom: 140),
                         decoration: const InputDecoration(
                           hintText: '০৪৫২১, নুসরাত জাহান\n4522 - Md. Rahman',
                           border: OutlineInputBorder(),
                           isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 12),
                       Row(
                         children: [
                           FilledButton.icon(

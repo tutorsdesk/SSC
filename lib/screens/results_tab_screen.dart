@@ -23,7 +23,17 @@ class ResultsTabScreen extends StatefulWidget {
   /// When the four-tab shell hosts this screen it draws its own page chrome.
   final bool embedded;
 
-  const ResultsTabScreen({super.key, this.embedded = true});
+  /// Local reads. Overridable so a test can hand in a throwing loader and a
+  /// corrupt-row loader without touching SharedPreferences.
+  final Future<List<OmScanRecord>> Function()? loadScans;
+  final Future<List<OmBatchSession>> Function()? loadExams;
+
+  const ResultsTabScreen({
+    super.key,
+    this.embedded = true,
+    this.loadScans,
+    this.loadExams,
+  });
 
   @override
   State<ResultsTabScreen> createState() => _ResultsTabScreenState();
@@ -33,6 +43,13 @@ class _ResultsTabScreenState extends State<ResultsTabScreen> {
   List<OmScanRecord>? _scans;
   List<OmBatchSession>? _exams;
   bool _loading = true;
+  bool _inFlight = false;
+  String? _loadError;
+
+  /// The tab starts out treated as hidden: the shell mounts every tab at once
+  /// and only the selected one is on screen, so the first visible transition
+  /// is what should refresh, not the initial build.
+  bool _wasVisible = false;
 
   @override
   void initState() {
@@ -40,18 +57,53 @@ class _ResultsTabScreenState extends State<ResultsTabScreen> {
     unawaited(_load());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Coming back to Results after scanning a class set shows the new sitting
+    // straight away instead of waiting for a pull-to-refresh.
+    final visible = TdTabScope.isVisible(context) ?? true;
+    if (visible && !_wasVisible && !_loading) unawaited(_load());
+    _wasVisible = visible;
+  }
+
+  /// Reads the local history. Every path ends with `_loading = false`: a
+  /// device whose preferences cannot be read, or a single row that throws
+  /// while decoding, must never leave the tab on a spinner forever.
   Future<void> _load() async {
-    final scans = await OmrStore.loadHistory();
-    final exams = await OmrStore.loadExams<OmBatchSession>(
-      decode: OmBatchSession.fromJson,
-    );
-    exams.sort((a, b) => b.startedAt.compareTo(a.startedAt));
-    if (!mounted) return;
-    setState(() {
-      _scans = scans;
-      _exams = exams;
-      _loading = false;
-    });
+    if (_inFlight) return;
+    _inFlight = true;
+    var scans = _scans ?? const <OmScanRecord>[];
+    var exams = _exams ?? const <OmBatchSession>[];
+    String? error;
+    try {
+      scans = await (widget.loadScans ?? OmrStore.loadHistory)();
+      final loaded = await (widget.loadExams ??
+          () => OmrStore.loadExams<OmBatchSession>(
+                decode: OmBatchSession.fromJson,
+              ))();
+      exams = List<OmBatchSession>.of(loaded)
+        ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    } catch (e) {
+      // Keep whatever was already on screen; the banner explains the refresh.
+      error = e.toString();
+    } finally {
+      _inFlight = false;
+      if (mounted) {
+        setState(() {
+          if (error == null) {
+            _scans = List<OmScanRecord>.unmodifiable(scans);
+            _exams = List<OmBatchSession>.unmodifiable(exams);
+          }
+          _loadError = error;
+          _loading = false;
+        });
+      } else {
+        _loading = false;
+      }
+    }
+    // Rows are already skipped individually by OmrStore; anything that still
+    // throws leaves the previous view in place with a retry on screen.
   }
 
   int get _flagged {
@@ -200,6 +252,13 @@ class _ResultsTabScreenState extends State<ResultsTabScreen> {
           _header(),
           const SizedBox(height: 14),
           _stats(),
+          if (_loadError != null && _hasStaleData) ...[
+            const SizedBox(height: 12),
+            TdAmberBanner(
+              text: 'Results could not refresh — tap to retry',
+              onTap: _load,
+            ),
+          ],
           if (_flagged > 0) ...[
             const SizedBox(height: 12),
             TdAmberBanner(
@@ -274,6 +333,10 @@ class _ResultsTabScreenState extends State<ResultsTabScreen> {
     );
   }
 
+  bool get _hasStaleData =>
+      (_scans ?? const <OmScanRecord>[]).isNotEmpty ||
+      (_exams ?? const <OmBatchSession>[]).isNotEmpty;
+
   List<Widget> _history() {
     if (_loading) {
       return const [
@@ -293,6 +356,24 @@ class _ResultsTabScreenState extends State<ResultsTabScreen> {
       ];
     }
     final exams = _exams ?? const <OmBatchSession>[];
+    if (exams.isEmpty && _loadError != null) {
+      return [
+        TdEmptyState(
+          icon: PhosphorIconsRegular.warningCircle,
+          title: 'Could not load results',
+          message: 'The stored exam history could not be read. Nothing was '
+              'deleted — tap below to try again.',
+          action: SizedBox(
+            width: 170,
+            child: TdPrimaryButton(
+              label: 'Try again',
+              leadingIcon: PhosphorIconsRegular.arrowsClockwise,
+              onPressed: _load,
+            ),
+          ),
+        ),
+      ];
+    }
     if (exams.isEmpty) {
       return [
         TdEmptyState(

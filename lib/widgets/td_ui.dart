@@ -912,11 +912,16 @@ class TdSearchField extends StatelessWidget {
   final String hint;
   final ValueChanged<String>? onChanged;
 
+  /// Supplied when the screen needs to drop focus itself (tapping outside the
+  /// field, or leaving the tab).
+  final FocusNode? focusNode;
+
   const TdSearchField({
     super.key,
     this.controller,
     this.hint = 'Search…',
     this.onChanged,
+    this.focusNode,
   });
 
   @override
@@ -940,6 +945,8 @@ class TdSearchField extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              focusNode: focusNode,
+              textInputAction: TextInputAction.search,
               onChanged: onChanged,
               style: const TextStyle(fontSize: 13.4, color: AppColors.text),
               decoration: InputDecoration(
@@ -1201,4 +1208,23 @@ class TdEmptyState extends StatelessWidget {
           ],
         ),
       );
+}
+
+/// Tells a tab whether it is the one on screen inside a shell's IndexedStack.
+///
+/// An IndexedStack keeps every tab alive, so a tab cannot use initState to
+/// know it was shown again. Watching this scope lets it refresh on the
+/// visible transition instead of polling or rebuilding the whole page.
+class TdTabScope extends InheritedWidget {
+  final bool visible;
+
+  const TdTabScope({super.key, required this.visible, required super.child});
+
+  /// Null when the tab is not inside a shell (a pushed route, a test).
+  static bool? isVisible(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TdTabScope>()?.visible;
+
+  @override
+  bool updateShouldNotify(TdTabScope oldWidget) =>
+      oldWidget.visible != visible;
 }

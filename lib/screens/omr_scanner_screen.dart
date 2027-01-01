@@ -17,6 +17,7 @@ import '../services/omr/omr_batch.dart';
 import '../services/omr/omr_geometry.dart';
 import '../services/omr/omr_qr.dart';
 import '../services/omr/omr_roster.dart';
+import '../services/omr/omr_layout_hint.dart';
 import '../services/omr/omr_scanner.dart';
 import '../services/omr/omr_store.dart';
 import 'omr_analytics_screen.dart';
@@ -37,6 +38,7 @@ import '../widgets/glass_card.dart';
 import '../widgets/problem_dialog.dart';
 import '../widgets/workflow_progress.dart';
 import '../widgets/omr_answer_review.dart';
+import '../widgets/td_ui.dart';
 
 /// OMR স্ক্যানার — ফটো থেকে ভরাট করা OMR শিট পড়ে, answer key-এর
 /// সাথে মিলিয়ে মার্ক করে এবং ছাপার-যোগ্য স্কোর কার্ড দেয়।
@@ -148,6 +150,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   /// The sitting being filled: paper, key and every sheet scanned so far.
   OmBatchSession? _session;
 
+  /// A count worth rescanning at when the read did not match the chosen
+  /// layout (a two-column master scanned as a one-column count).
+  int? _layoutHint;
+
   /// The class roster the sitting is graded against, when one is linked.
   OmRoster? _roster;
 
@@ -208,9 +214,66 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       _applyLastScan(last);
       await _bootRoster();
       if (widget.autoScan) await _startBatch();
-    } else {
+      return;
+    }
+    // No scan yet, but a drafted key or a saved paper is already a complete
+    // setup: "Scan OMR" goes to the shutter instead of the form. Only a
+    // genuinely empty app starts on Paper & key.
+    final restored = await _bootFromSavedSetup();
+    await _bootRoster();
+    if (!restored) _refreshPill();
+    if (widget.autoScan && restored) await _startBatch();
+  }
+
+  /// Restores the answer key from a saved paper or a key draft.
+  ///
+  /// Returns true when the key is complete and the scanner can grade, which is
+  /// what lets the camera-first entry skip the setup form. A paper whose key is
+  /// still half-filled is deliberately ignored: starting a batch with it would
+  /// stop at "answer key incomplete".
+  Future<bool> _bootFromSavedSetup() async {
+    bool complete(List<int> key, int total) =>
+        total > 0 &&
+        key.length >= total &&
+        key.take(total).every((k) => k >= 0);
+    try {
+      final draft = await OmrStore.loadKeyDraft();
+      if (!mounted) return false;
+      if (draft != null && complete(draft.key, draft.total)) {
+        setState(() {
+          _total = draft.total;
+          _key = draft.key.take(draft.total).toList();
+          if (draft.paperTitle.trim().isNotEmpty) {
+            _titleCtrl.text = draft.paperTitle;
+          }
+        });
+        _refreshPill();
+        return true;
+      }
+      final papers = await PaperLibrary.loadSavedPapers();
+      if (!mounted) return false;
+      SavedPaper? ready;
+      for (final paper in papers) {
+        if (complete(paper.key, paper.total)) {
+          ready = paper;
+          break;
+        }
+      }
+      if (ready == null) return false;
+      final paper = ready;
+      setState(() {
+        _total = paper.total;
+        _key = paper.key.take(paper.total).toList();
+        _titleCtrl.text = paper.title;
+        _subjectCtrl.text = paper.subject;
+        _paperId = paper.id;
+        _setCode = paper.setCode;
+      });
       _refreshPill();
-      await _bootRoster();
+      return true;
+    } catch (_) {
+      // Anything unreadable falls back to the setup form.
+      return false;
     }
   }
 
@@ -643,6 +706,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       }
       _result = null;
       _graded = null;
+      _layoutHint = null;
     });
   }
 
@@ -711,6 +775,13 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _graded = graded;
         _overlayJpg = overlay;
         _busy = false;
+        // A poor read on a one-column count is usually the wrong layout, not
+        // a bad photo: offer the two-column master the sheet was printed as.
+        _layoutHint = omrLayoutSuggestion(
+          total: _total,
+          blank: graded.blank,
+          unclear: graded.needsReview.where((r) => r).length,
+        );
       });
       _loadHistory();
     } on OmDecodeException catch (e) {
@@ -735,6 +806,64 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         );
       }
     }
+  }
+
+  /// Rescans at [total]: the count the sheet's printed grid actually uses.
+  ///
+  /// A saved paper of that size is loaded when one matches (same title, or the
+  /// only paper with that many questions), so the key comes with it and the
+  /// rescan runs immediately. Without a matching paper the teacher lands on
+  /// Paper & key at the new count, with the photo kept.
+  Future<void> _rescanAt(int total) async {
+    var restored = false;
+    try {
+      final papers = await PaperLibrary.loadSavedPapers();
+      final title = _titleCtrl.text.trim().toLowerCase();
+      final sameSize = papers.where((p) => p.total == total).toList();
+      SavedPaper? match;
+      for (final paper in sameSize) {
+        if (paper.title.trim().toLowerCase() == title) {
+          match = paper;
+          break;
+        }
+      }
+      if (match == null && sameSize.length == 1) match = sameSize.first;
+      if (match != null) {
+        final paper = match;
+        setState(() {
+          _total = paper.total;
+          _key = List<int>.of(paper.key);
+          _titleCtrl.text = paper.title;
+          _subjectCtrl.text = paper.subject;
+          _paperId = paper.id;
+          _setCode = paper.setCode;
+          _layoutHint = null;
+          _result = null;
+          _graded = null;
+          _saved = false;
+        });
+        _refreshPill();
+        restored = true;
+      }
+    } catch (_) {
+      // A paper library that cannot be read simply falls back to setup.
+    }
+    if (!mounted) return;
+    if (!restored) {
+      _setTotal(total);
+      setState(() => _step = 0);
+      _snack(
+        'Set to $total questions. Load the paper\'s answer key, then scan the '
+        'same photo again.',
+      );
+      return;
+    }
+    if (_photoBytes == null) {
+      setState(() => _step = 0);
+      await _openLiveScan();
+      return;
+    }
+    await _scan();
   }
 
   /// Runs the scan in a background isolate, and — if that isolate cannot
@@ -1476,7 +1605,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     if (!context.mounted) return;
     final choice = await showModalBottomSheet<Object>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.surface,
       showDragHandle: true,
       builder: (c) => SafeArea(
         child: ListView(
@@ -1917,51 +2046,50 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _titleCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Paper title',
-                            ),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final title = TextField(
+                          controller: _titleCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'Paper title',
+                            isDense: true,
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: _subjectCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Subject (optional)',
-                            ),
+                        );
+                        final subject = TextField(
+                          controller: _subjectCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Subject (optional)',
+                            isDense: true,
                           ),
-                        ),
-                      ],
+                        );
+                        // Two half-width fields clip a paper title on a 320 dp
+                        // phone; stack them whenever the row would be tight.
+                        if (constraints.maxWidth < 360) {
+                          return Column(
+                            children: [
+                              title,
+                              const SizedBox(height: 10),
+                              subject,
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: title),
+                            const SizedBox(width: 10),
+                            Expanded(child: subject),
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
                       width: double.infinity,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.omr,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
+                      child: TdGhostButton(
+                        label: 'Use saved paper',
+                        icon: PhosphorIconsRegular.files,
                         onPressed: _busy ? null : _pickSavedPaper,
-                        icon: const AppDuotoneIcon(
-                          PhosphorIcons.bookmarksSimpleDuotone,
-                          size: 18,
-                        ),
-                        label: const Text(
-                          'Use saved paper (key auto-loads)',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -2166,8 +2294,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       children: [
                         const AppDuotoneIcon(
                           PhosphorIcons.usersThreeDuotone,
-                          color: AppColors.omr,
-                          secondaryColor: AppColors.light,
+                          color: AppColors.emerald,
+                          secondaryColor: AppColors.mint,
                           size: 20,
                         ),
                         const SizedBox(width: 10),
@@ -2213,7 +2341,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Row(
                   children: [
-                    const ActivityIndicator(color: AppColors.omr),
+                    const ActivityIndicator(color: AppColors.emerald),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Text(_batchProgress ?? 'শিট পড়া হচ্ছে...'),
@@ -2234,7 +2362,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w900,
-                        color: AppColors.omr,
+                        color: AppColors.emerald,
                       ),
                     ),
                     if ((_scanMs ?? 0) > 0)
@@ -2273,22 +2401,22 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                             'দ্বি-দাগ ${graded.ambiguous}',
                             AppTheme.warning,
                           ),
-                        _chip('রোল ${result.roll}', AppColors.omr),
+                        _chip('রোল ${result.roll}', AppColors.emerald),
                         _chip(
                           'রেজিস্ট্রেশন ${result.registration}',
                           result.registration.contains('?')
                               ? AppTheme.warning
-                              : AppColors.omr,
+                              : AppColors.emerald,
                         ),
                         // Prefill off in Settings → sheet codes are not used.
                         if (AppSettings.omrPrefill) ...[
                           _chip(
                             'বিষয় কোড ${result.subjectCode}',
-                            AppColors.omr,
+                            AppColors.emerald,
                           ),
                           _chip(
                             'সেট ${result.setCode >= 0 ? _letters[result.setCode] : '—'}',
-                            AppColors.omr,
+                            AppColors.emerald,
                           ),
                         ],
                       ],
@@ -2312,6 +2440,16 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       ),
                       _overlayLegend(),
                     ],
+                    if (_layoutHint != null) ...[
+                      const SizedBox(height: 10),
+                      TdAmberBanner(
+                        text: 'Reads like a ${_layoutHint}Q sheet ('
+                            '${omrColumnsFor(_layoutHint!)} columns) — '
+                            'Rescan at ${_layoutHint}Q',
+                        showChevron: true,
+                        onTap: () => _rescanAt(_layoutHint!),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     _verdictGrid(graded),
                     const SizedBox(height: 14),
@@ -2319,7 +2457,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       children: [
                         Expanded(
                           child: AppButton(
-                            label: 'Print scorecard',
+                            label: 'Print PDF',
                             icon: PhosphorIcons.printerDuotone,
                             onPressed: _printScorecard,
                           ),
@@ -2474,8 +2612,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                         icon: const AppDuotoneIcon(
                           PhosphorIcons.eyeDuotone,
                           size: 18,
-                          color: AppColors.omr,
-                          secondaryColor: AppColors.light,
+                          color: AppColors.emerald,
+                          secondaryColor: AppColors.mint,
                         ),
                       ),
                       IconButton(
@@ -2646,8 +2784,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       spacing: 8,
       runSpacing: 8,
       children: [
-        _chip('Sheets $n', AppColors.omr),
-        _chip('Avg ${avg.toStringAsFixed(1)}%', AppColors.omr),
+        _chip('Sheets $n', AppColors.emerald),
+        _chip('Avg ${avg.toStringAsFixed(1)}%', AppColors.emerald),
         _chip('Best ${best.score}/${best.total}', AppTheme.success),
         _chip('Lowest ${low.score}/${low.total}', AppTheme.warning),
       ],
@@ -2760,13 +2898,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
-            color: chosen >= 0
-                ? AppColors.omr.withOpacity(.08)
-                : AppTheme.surfaceAlt,
+            color: chosen >= 0 ? AppColors.mint : AppColors.surfaceAlt,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color:
-                  chosen >= 0 ? AppColors.omr.withOpacity(.5) : AppTheme.border,
+              color: chosen >= 0 ? AppColors.mintBorder : AppColors.hairline,
             ),
           ),
           child: Row(
@@ -2778,7 +2913,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: AppTheme.muted,
+                    color: AppColors.muted,
                   ),
                 ),
               ),
@@ -2801,10 +2936,12 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                         height: 26,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: chosen == o ? AppColors.omr : Colors.white,
+                          color:
+                              chosen == o ? AppColors.emerald : AppColors.surface,
                           border: Border.all(
-                            color:
-                                chosen == o ? AppColors.omr : AppTheme.border,
+                            color: chosen == o
+                                ? AppColors.emerald
+                                : AppColors.hairline,
                           ),
                         ),
                         child: Center(
@@ -2814,8 +2951,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
                               color: chosen == o
-                                  ? Colors.white
-                                  : AppTheme.textDark,
+                                  ? AppColors.onColor
+                                  : AppColors.text,
                             ),
                           ),
                         ),
@@ -3058,39 +3195,74 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   }
 
   Widget _verdictGrid(OmGraded g) {
+    // Ten questions per column, swipe across: a 100-question paper used to be
+    // five screens of wrapping text.
+    const perColumn = 10;
+    final columns = <List<int>>[
+      for (var i = 0; i < g.total; i += perColumn)
+        [
+          for (var j = i; j < i + perColumn && j < g.total; j++) j,
+        ],
+    ];
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        border: Border.all(color: AppColors.hairline),
       ),
       child: Column(
         children: [
-          const Text(
-            'প্রশ্নভিত্তিক ফল',
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 10,
-            runSpacing: 6,
+          Row(
             children: [
-              for (var i = 0; i < g.total; i++)
-                Text(
-                  '${i + 1}.${_choiceLetter(i, g)}${_glyph(g.status[i])}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: g.isFlagged(i)
-                        ? const Color(0xFFE08700)
-                        : g.status[i] == 0
-                            ? AppTheme.success
-                            : (g.status[i] == 1
-                                ? AppTheme.danger
-                                : AppTheme.muted),
-                  ),
+              const Text(
+                'প্রশ্নভিত্তিক ফল',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+              ),
+              const Spacer(),
+              if (columns.length > 1)
+                const Text(
+                  'swipe ›',
+                  style: TextStyle(fontSize: 10.6, color: AppColors.muted),
                 ),
             ],
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            key: const Key('omr-verdict-hgrid'),
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var c = 0; c < columns.length; c++) ...[
+                  if (c > 0) const SizedBox(width: 18),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final i in columns[c])
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '${i + 1}.${_choiceLetter(i, g)}'
+                            '${_glyph(g.status[i])}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: g.isFlagged(i)
+                                  ? AppColors.amberCtaDeep
+                                  : g.status[i] == 0
+                                      ? AppTheme.success
+                                      : (g.status[i] == 1
+                                          ? AppTheme.danger
+                                          : AppColors.muted),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
           if (g.needsReview.any((r) => r)) ...[
             const SizedBox(height: 8),
