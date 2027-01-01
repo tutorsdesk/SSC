@@ -1748,12 +1748,9 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   String _examSubtitle() {
     final session = _session;
     if (session == null) return 'OMR sheet review';
-    final title = session.paperTitle.isEmpty
-        ? 'OMR sheet review'
-        : session.paperTitle;
-    return session.batchName.isEmpty
-        ? title
-        : '$title · ${session.batchName}';
+    final title =
+        session.paperTitle.isEmpty ? 'OMR sheet review' : session.paperTitle;
+    return session.batchName.isEmpty ? title : '$title · ${session.batchName}';
   }
 
   /// Grades a corrected read, redraws its overlay and files it over the

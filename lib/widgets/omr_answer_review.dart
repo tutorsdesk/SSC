@@ -84,8 +84,7 @@ class OmrAnswerReview extends StatelessWidget {
           _IdentityCard(
             label: 'Registration',
             value: result.registration,
-            onSaved: (reg) =>
-                onChanged(result.corrected(registration: reg)),
+            onSaved: (reg) => onChanged(result.corrected(registration: reg)),
           ),
           const SizedBox(height: AppSpacing.lg),
           for (var i = 0; i < result.total; i++) _row(i),
@@ -252,8 +251,7 @@ class _IdentityCardState extends State<_IdentityCard> {
 
   bool get _dirty => _draft != widget.value;
   bool get _unclear => _draft.contains('?');
-  List<String> get _digits =>
-      _draft.isEmpty ? const ['?'] : _draft.split('');
+  List<String> get _digits => _draft.isEmpty ? const ['?'] : _draft.split('');
 
   void _setDigit(int at, String digit) {
     final digits = List<String>.of(_digits);
