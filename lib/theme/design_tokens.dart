@@ -45,7 +45,7 @@ abstract final class AppColors {
   static const appBar = scaffold;
 
   // ── OMR ──────────────────────────────────────────────────────────
-  static const omr = Color(0xFF171717);
+  static const omr = Colors.black;
   static const omrSoft = Color(0xFFE5E5E5);
 
   // The printed template keeps its own drop-out pink: the scanner uses that
