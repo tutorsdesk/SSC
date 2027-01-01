@@ -82,7 +82,9 @@ def digest(text: str) -> None:
         label = f'Analyzer report ({summary})'
         if len(parts) > 1:
             label += f' — part {index}/{len(parts)}'
-        print(f'::error::{label} — {escape(part)}')
+        # A warning, not an error: the gate itself already fails on errors, and
+        # a green run must not look broken.
+        print(f'::warning::{label} — {escape(part)}')
     if len(parts) > MAX_PARTS:
         hidden = sum(len(p.splitlines()) for p in parts[MAX_PARTS:])
         print(f'::warning::Analyzer report: {hidden} more findings did not fit; '
