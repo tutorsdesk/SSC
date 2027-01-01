@@ -1022,9 +1022,9 @@ class _GuidePainter extends CustomPainter {
 
     // ── Detected sheet: draw the live bounding box on its edges ──
     if (quad != null && (q?.frameW ?? 0) > 0 && (q?.frameH ?? 0) > 0) {
-      final s = math.max(w / q.frameW, h / q.frameH);
-      final offX = (w - q.frameW * s) / 2;
-      final offY = (h - q.frameH * s) / 2;
+      final s = math.max(w / q!.frameW, h / q!.frameH);
+      final offX = (w - q!.frameW * s) / 2;
+      final offY = (h - q!.frameH * s) / 2;
       final pts = <Offset>[
         for (final p in quad) Offset(offX + p.dx * s, offY + p.dy * s),
       ];
@@ -1038,7 +1038,7 @@ class _GuidePainter extends CustomPainter {
       // being aligned. Red stays reserved for a genuine fault, so the colour
       // alone tells the teacher whether to hold still or stop.
       final color =
-          q.ready ? const Color(0xFF087F8C) : const Color(0xFFE8B23A);
+          q!.ready ? const Color(0xFF087F8C) : const Color(0xFFE8B23A);
       final edge = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3
