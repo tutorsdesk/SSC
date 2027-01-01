@@ -83,7 +83,12 @@ void main() {
     for (final entity in Directory('lib').listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
       final source = entity.readAsStringSync();
-      if (entity.path.endsWith('app_icon.dart')) continue;
+      // Two sanctioned renderers: the legacy SVG adapter and the calm design
+      // kit. Everything else must go through one of them.
+      if (entity.path.endsWith('app_icon.dart') ||
+          entity.path.endsWith('td_ui.dart')) {
+        continue;
+      }
       expect(
         RegExp(r'\bIcon\(').hasMatch(source),
         isFalse,

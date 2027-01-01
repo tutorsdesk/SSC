@@ -226,7 +226,7 @@ void main() {
     test('plan selection renders the selected plan features', () {
       final screen = File('lib/screens/subscription_screen.dart');
       final source = screen.readAsStringSync();
-      expect(source, contains('_featuresFor(selectedPlan)'));
+      expect(source, contains('_featuresFor(activePlan)'));
       expect(source, contains('plan.aiDailyLimit'));
       expect(source, contains('plan.omrScanner'));
       expect(source, contains('_planSummary(plan)'));

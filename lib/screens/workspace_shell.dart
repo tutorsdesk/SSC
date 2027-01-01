@@ -24,7 +24,7 @@ class WorkspaceShell extends StatefulWidget {
 }
 
 class _WorkspaceShellState extends State<WorkspaceShell> {
-  late int _index = widget.initialIndex.clamp(0, 3);
+  late int _index = widget.initialIndex.clamp(0, 3).toInt();
 
   late final List<Widget> _pages = <Widget>[
     TeacherHomeScreen(
@@ -38,7 +38,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
   void _select(int index) {
     if (!mounted || index == _index) return;
-    setState(() => _index = index.clamp(0, 3));
+    setState(() => _index = index.clamp(0, 3).toInt());
   }
 
   @override

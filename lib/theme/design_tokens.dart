@@ -46,7 +46,7 @@ abstract final class AppColors {
 
   // ── OMR ──────────────────────────────────────────────────────────
   static const omr = Color(0xFF171717);
-  static const omrSoft = Color(0xFFF1F0EB);
+  static const omrSoft = Color(0xFFE5E5E5);
 
   // The printed template keeps its own drop-out pink: the scanner uses that
   // hue to tell template ink from a student's pen. Never repaint it.

@@ -11,7 +11,6 @@ import '../data/questions_data.dart';
 import '../data/english_paper_sync.dart';
 import '../models/paper_draft.dart';
 import '../models/subscription_entitlement.dart';
-import '../models/subject_info.dart';
 import '../theme/design_tokens.dart';
 import '../services/app_style.dart';
 import '../services/auth_service.dart';
@@ -28,6 +27,7 @@ import '../services/ai/teacher_ai_client.dart';
 import '../theme/app_theme.dart';
 import '../widgets/paper_question_card.dart';
 import '../widgets/written_question_card.dart';
+import '../widgets/td_ui.dart';
 import '../widgets/workflow_progress.dart';
 import '../widgets/motion_policy.dart';
 import 'omr_scanner_screen.dart';
@@ -264,40 +264,6 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
     c.update(c.draft.copyWith(format: format, chapters: []));
   }
 
-  Widget _subjectTile(SubjectInfo subject) {
-    final locked = _subjectIsLocked(subject.id);
-    final english = PaperComposer.isEnglish(subject.id);
-    return Card(
-      child: RadioListTile<String>(
-        // Locked subjects remain tappable so the upgrade explanation is
-        // available instead of making the plan boundary look like missing data.
-        secondary: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(
-              PhosphorIcons.bookOpen,
-              color: english ? AppColors.writing : AppTheme.muted,
-            ),
-            if (locked) ...[
-              const SizedBox(width: 8),
-              const AppIcon(PhosphorIcons.lock, size: 18),
-            ],
-          ],
-        ),
-        activeColor: english ? AppColors.writing : AppTheme.primary,
-        title: Text(subject.name),
-        subtitle: Text(
-          '${subject.bengaliName} · ${english ? 'English sections available' : 'SSC question bank'}${locked ? ' · Upgrade to unlock' : ''}',
-        ),
-        value: subject.id,
-        groupValue: _subjectChosen ? c.draft.subjectId : null,
-        onChanged: (id) {
-          if (id != null) _selectSubject(id);
-        },
-      ),
-    );
-  }
-
   Future<void> _selectSubject(String id) async {
     final result = await subjectEntitlements.select(id);
     if (!mounted) return;
@@ -446,6 +412,14 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
           await c.clearStoredDraft();
         } else if (action == 'print') {
           await Printing.layoutPdf(onLayout: (_) async => preview!.pdf);
+          if (_includeOmr) {
+            await PaperPdf.printOmrSheet(
+              total: p.mcqs.length,
+              title: d.title,
+              subjectCode: PaperComposer.codes[d.subjectId],
+              setCode: d.setCode,
+            );
+          }
           await c.clearStoredDraft();
         } else {
           await Printing.sharePdf(
@@ -607,6 +581,9 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
       client.close();
     }
   }
+
+  /// Prints the OMR answer sheet alongside the question paper.
+  bool _includeOmr = false;
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -833,7 +810,21 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
             'Choose a subject. Questions come from the saved SSC bank. Your plan controls how many subjects you can keep selected.',
           ),
           const SizedBox(height: 20),
-          for (final s in allSubjects) _subjectTile(s),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final s in allSubjects)
+                TdChip(
+                  // A locked subject stays tappable so the upgrade dialog can
+                  // explain the plan boundary instead of looking like data
+                  // that failed to load.
+                  label: _subjectIsLocked(s.id) ? '${s.name} · Pro' : s.name,
+                  selected: _subjectChosen && c.draft.subjectId == s.id,
+                  onTap: () => _selectSubject(s.id),
+                ),
+            ],
+          ),
         ],
       );
   Widget chapterStep() => Column(
@@ -988,6 +979,15 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
               ),
             ],
           ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Include OMR Answer Sheet'),
+            subtitle: const Text(
+              'Prints a matching OMR sheet (one row per MCQ) with the paper.',
+            ),
+            value: _includeOmr,
+            onChanged: (v) => setState(() => _includeOmr = v),
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Include answer key in PDF'),

@@ -67,7 +67,8 @@ class _BlankOmrSheetScreenState extends State<BlankOmrSheetScreen> {
   }
 
   void _selectSize(int index) {
-    final total = _sizes[index.clamp(0, _sizes.length - 1)];
+    final safe = index.clamp(0, _sizes.length - 1).toInt();
+    final total = _sizes[safe];
     if (total == _total) return;
     setState(() => _total = total);
     _render();

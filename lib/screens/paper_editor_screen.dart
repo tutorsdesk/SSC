@@ -11,10 +11,12 @@ import '../services/paper_document_render.dart';
 import '../services/paper_document_store.dart';
 import '../services/paper_to_document.dart';
 import '../services/paper_image_codec.dart';
+import '../services/paper_pdf.dart';
 import '../services/paper_spell.dart';
 import '../theme/design_tokens.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/td_ui.dart';
 
 typedef _FormField = ({String key, String label, String initial});
 
@@ -847,17 +849,143 @@ class _PaperEditorScreenState extends State<PaperEditorScreen> {
                 _redoStep,
           },
           child: SafeArea(
-            child: Column(
-              children: [
-                _ribbon(),
-                Expanded(child: _sheet()),
-                _statusBar(),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // Desktop keeps the Word-style ribbon and its shortcuts.
+                // A phone gets one row of the five things an editor actually
+                // does on a phone.
+                final wide = constraints.maxWidth >= 700;
+                return Column(
+                  children: [
+                    if (wide) _ribbon(),
+                    Expanded(child: _sheet()),
+                    _statusBar(),
+                    if (!wide) _quickBar(),
+                  ],
+                );
+              },
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// Mobile quick-edit bar: five icon+label actions along the bottom.
+  Widget _quickBar() => Container(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.hairline)),
+        ),
+        child: Row(
+          children: [
+            _quickAction(
+              PhosphorIconsRegular.plusCircle,
+              'Add Q',
+              () => _insertAfterFocus([
+                DocParagraph(id: newParaId(), kind: ParaKind.question),
+              ]),
+            ),
+            _quickAction(
+              PhosphorIconsRegular.arrowsDownUp,
+              'Reorder',
+              _reorderSheet,
+            ),
+            _quickAction(
+              PhosphorIconsRegular.textT,
+              'Text',
+              () => _insertAfterFocus([
+                DocParagraph(id: newParaId(), kind: ParaKind.normal),
+              ]),
+            ),
+            _quickAction(
+              PhosphorIconsRegular.printer,
+              'Print PDF',
+              () {
+                if (!_busy) _export(print: true);
+              },
+            ),
+            _quickAction(
+              PhosphorIconsRegular.scan,
+              'Print OMR',
+              _printBlankOmr,
+            ),
+          ],
+        ),
+      );
+
+  Widget _quickAction(IconData icon, String label, VoidCallback onTap) =>
+      Expanded(
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TdIcon(icon, size: 19, color: AppColors.text),
+                const SizedBox(height: 4),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.6,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  /// Move the focused block without hunting for the ribbon.
+  Future<void> _reorderSheet() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TdListRow(
+              icon: PhosphorIconsRegular.arrowUp,
+              title: 'Move this block up',
+              chevron: false,
+              onTap: () => Navigator.of(sheetContext).pop('up'),
+            ),
+            const Divider(height: 1, thickness: 1, color: AppColors.hairline),
+            TdListRow(
+              icon: PhosphorIconsRegular.arrowDown,
+              title: 'Move this block down',
+              chevron: false,
+              onTap: () => Navigator.of(sheetContext).pop('down'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    _moveFocused(choice == 'up' ? -1 : 1);
+  }
+
+  /// A blank OMR sheet for the paper being edited: same question count, so
+  /// the printed answer sheet matches the printed questions.
+  Future<void> _printBlankOmr() async {
+    final total = _doc.questionCount;
+    if (total <= 0) {
+      _snack('Add a question first — the OMR sheet prints one row per question.');
+      return;
+    }
+    try {
+      await PaperPdf.printOmrSheet(title: _doc.title, total: total);
+    } catch (_) {
+      _snack('Printing is not available on this device.');
+    }
   }
 
   /// Tab names: the fixed tabs, plus contextual Table and Picture tabs when
