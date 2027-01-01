@@ -59,6 +59,18 @@ class OMrScannerScreen extends StatefulWidget {
 class _OMrScannerScreenState extends State<OMrScannerScreen> {
   static const _letters = ['ক', 'খ', 'গ', 'ঘ'];
 
+  // ── Overlay palette ────────────────────────────────────────────────
+  // The verdict hues are the app's status colours; the two accents mark
+  // the reads that are *not* graded — indigo for the identity panels
+  // (roll / registration / subject), teal for the set code — so a tutor
+  // can tell at a glance which part of the sheet a marker belongs to.
+  static const _ovCorrect = Color(0xFF12A150);
+  static const _ovWrong = Color(0xFFE5484D);
+  static const _ovReview = Color(0xFFE08700);
+  static const _ovBlank = Color(0xFF8A93A6);
+  static const _ovIdentity = Color(0xFF3157D5);
+  static const _ovSet = Color(0xFF0E9488);
+
   Uint8List? _photoBytes;
   ui.Image? _photoImage;
 
@@ -70,6 +82,16 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   bool _busy = false;
   bool _accessChecked = false;
   int _step = 0;
+
+  /// True once the reviewed sheet has been written to the scan history. The
+  /// score card, verdict grid and print/save block only appear after that,
+  /// so a provisional read can never be printed or filed by mistake.
+  bool _saved = false;
+
+  /// Why the last read failed, shown inline in the Scan step: the tutor gets
+  /// a retake prompt that stays on screen instead of a dialog they can only
+  /// dismiss.
+  String? _scanHint;
   String? _activeRecordId;
   OmScanResult? _result;
 
@@ -164,6 +186,9 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _result = null;
         _graded = null;
         _overlayJpg = null;
+        _activeRecordId = null;
+        _saved = false;
+        _scanHint = null;
       });
     } catch (e) {
       await _problem('Could not load image', '$e');
@@ -508,7 +533,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       final res = await _runOmScan(photo, rectified: rectified);
       if (!res.ok) {
         if (!mounted) return;
-        setState(() => _busy = false);
+        setState(() {
+          _busy = false;
+          _scanHint = res.error ?? 'This sheet could not be read.';
+        });
         if (mounted) {
           await showProblemDialog(
             context,
@@ -532,6 +560,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       if (!mounted) return;
       setState(() {
         _step = 2;
+        _saved = false;
+        _scanHint = null;
         _activeRecordId = null;
         _result = res;
         _graded = graded;
@@ -654,21 +684,74 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       }
     }
     if (img == null) return null;
+    // A photo-mode result without a work grid gives the homography
+    // nothing to scale from; bail instead of dividing by zero.
+    if (!cropped && (res.workWidth <= 0 || res.workHeight <= 0)) return null;
     try {
       const maxSide = 1500.0;
       final s = maxSide / math.max(img.width, img.height);
       final w = (img.width * s).round();
       final h = (img.height * s).round();
       // Cropped image is A4-proportioned (page space); the original
-      // photo is the work grid — the two need different display factors.
-      final k =
-          cropped ? (w / OMrGeometry.pageW) : (w / res.workWidth.toDouble());
+      // photo is the work grid — the two need their own display factors.
+      //
+      // One factor *per axis*, never a single `k`: the rectified JPEG is
+      // rendered as round(pageW·s) × round(pageH·s) and then drawn at
+      // w × h, so a page point lands at exactly pageX·w/pageW and
+      // pageY·h/pageH. Reusing the horizontal factor for Y (the old
+      // `pagePt * k`) drew every marker slightly above its bubble, and
+      // the error grew with distance from the top-left corner — the
+      // "ink highlighter is a bit off" look on tall sheets.
+      final kx = cropped ? w / OMrGeometry.pageW : w / res.workWidth.toDouble();
+      final ky =
+          cropped ? h / OMrGeometry.pageH : h / res.workHeight.toDouble();
+      // A printed bubble is a circle; the two factors differ only by
+      // canvas rounding, so one isotropic factor keeps rings round.
+      final kr = (kx + ky) / 2;
       final geo = OMrGeometry(_total);
       // Marker placement: cropped mode maps page points straight to the
-      // display; photo mode runs them through the scan's homography.
-      Offset _mp(Offset pagePt) => cropped
-          ? pagePt * k
-          : OMrScanner.applyHomography(res.homography, pagePt) * k;
+      // display; photo mode runs them through the scan's homography
+      // (page → work px) first. The result is scaled per axis either way.
+      //
+      // [panel] carries the per-panel residual the scanner measured for
+      // that printed panel (`col0`…, `roll`, `reg`, `subj`, `set`). The
+      // sampler applied it to place its own discs, so the overlay must
+      // apply the same shift — otherwise the markers sit a few pixels off
+      // the bubbles on a curled sheet while the read itself is exact.
+      // Cropped pages are a pure page-space scale and take no shift.
+      final shifts = res.panelShifts;
+      Offset _mp(Offset pagePt, {String? panel}) {
+        var x = pagePt.dx, y = pagePt.dy;
+        if (!cropped && panel != null) {
+          final s = shifts[panel];
+          if (s != null && s.length >= 2) {
+            x += s[0];
+            y += s[1];
+          }
+        }
+        if (cropped) return Offset(x * kx, y * ky);
+        final p = OMrScanner.applyHomography(res.homography, Offset(x, y));
+        return Offset(p.dx * kx, p.dy * ky);
+      }
+
+      // Display radius of the printed bubble centred at pagePt.
+      //
+      // Cropped mode is a pure scale, so page radius × kx is exact. Photo
+      // mode measures the circle *through* the homography: the page point
+      // one bubble radius to the right of the centre, mapped into the
+      // photo, gives the radius the lens actually drew there — smaller on
+      // a receding edge, larger close to the camera, instead of one
+      // page-wide average.
+      double _mr(Offset pagePt) {
+        if (cropped) return OMrGeometry.bubbleRadiusPx * kx;
+        final c = OMrScanner.applyHomography(res.homography, pagePt);
+        final e = OMrScanner.applyHomography(
+          res.homography,
+          Offset(pagePt.dx + OMrGeometry.bubbleRadiusPx, pagePt.dy),
+        );
+        return (e - c).distance * kr;
+      }
+
       final cornerPts = cropped
           ? [
               OMrGeometry.markCenter(0),
@@ -682,7 +765,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
       final canvas = Canvas(rec);
       // Scale the full-resolution photo down to the canvas size. The
       // markers below are positioned in *device* pixels with the
-      // work→display factor k, so the canvas must NOT be pre-scaled —
+      // work→display factors kx/ky, so the canvas must NOT be pre-scaled —
       // a canvas.scale(s) here stretched every marker by s away from
       // the top-left corner (a few percent on phone screenshots: small
       // near the top-left, clearly visible at the bottom-right — the
@@ -695,16 +778,28 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         Paint()..filterQuality = FilterQuality.medium,
       );
 
-      final br = OMrGeometry.bubbleRadiusPx * k; // bubble radius, display px
       final ringPaint = ui.Paint()
         ..style = ui.PaintingStyle.stroke
         ..strokeWidth = 3.0;
+      final fineRing = ui.Paint()
+        ..style = ui.PaintingStyle.stroke
+        ..strokeWidth = 2.5;
+      final haze = ui.Paint();
 
       // Registration corners — the circle is sized to the corner mark
-      // itself, so it sits concentric on the printed square.
+      // itself, so it sits concentric on the printed square. These points
+      // are page pixels in cropped mode and work-image pixels otherwise,
+      // so they take the display scale but never the homography.
+      //
+      // The mark is 13 pt on the page; a photographed sheet's 13 pt is
+      // only res.scale × that on the work grid, so the ring has to shrink
+      // with the page (the old markSize/2 × k drew it ~30 % oversized on
+      // every phone photo).
+      final markScale = cropped ? 1.0 : res.scale;
+      final markR = OMrGeometry.markSize / 2 * markScale * kr + 2;
       ringPaint.color = const Color(0xB3000000);
       for (final c in cornerPts) {
-        canvas.drawCircle(c * k, OMrGeometry.markSize / 2 * k + 2, ringPaint);
+        canvas.drawCircle(Offset(c.dx * kx, c.dy * ky), markR, ringPaint);
       }
 
       for (var i = 0; i < _total; i++) {
@@ -713,33 +808,38 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         Color verdict;
         switch (status) {
           case 0:
-            verdict = const Color(0xFF12A150);
+            verdict = _ovCorrect;
           case 1:
-            verdict = const Color(0xFFE5484D);
+            verdict = _ovWrong;
           case 3:
-            verdict = const Color(0xFFE08700);
+            verdict = _ovReview;
           default:
-            verdict = const Color(0xFF8A93A6);
+            verdict = _ovBlank;
         }
         // Borderline reads are drawn amber so the tutor checks them first.
-        if (res.isFlagged(i)) verdict = const Color(0xFFE08700);
+        if (res.isFlagged(i)) verdict = _ovReview;
         ringPaint.color = verdict;
+        // The column this question is printed in — its own measured
+        // residual, exactly as the sampler used it.
+        final colKey = OMrScanner.mcqPanelKey(i ~/ geo.perColumn);
         if (a >= 0) {
           // Filled disc at exactly the printed bubble's radius — an
           // oversized ring reads as sitting "off" the bubble, while a
           // concentric, same-size fill makes any misalignment visible
           // (and makes the verdict legible).
-          final c2 = _mp(geo.questionBubble(i + 1, a));
+          final bp = geo.questionBubble(i + 1, a);
+          final c2 = _mp(bp, panel: colKey);
+          final bR = _mr(bp);
           canvas.drawCircle(
             c2,
-            br,
+            bR,
             ui.Paint()..color = verdict.withOpacity(.35),
           );
-          canvas.drawCircle(c2, br, ringPaint);
+          canvas.drawCircle(c2, bR, ringPaint);
         } else {
           // blank / unread: draw a dim line across the row
-          final p0 = _mp(geo.questionBubble(i + 1, 0));
-          final p3 = _mp(geo.questionBubble(i + 1, 3));
+          final p0 = _mp(geo.questionBubble(i + 1, 0), panel: colKey);
+          final p3 = _mp(geo.questionBubble(i + 1, 3), panel: colKey);
           final dim = ui.Paint()
             ..style = ui.PaintingStyle.stroke
             ..strokeWidth = 2.0
@@ -751,21 +851,90 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         // answer's disc carries the verdict colour, so the two stay
         // distinct).
         if (status == 1 || (status == 2 && g.key[i] >= 0)) {
-          final pc = _mp(geo.questionBubble(i + 1, g.key[i]));
+          final bk = geo.questionBubble(i + 1, g.key[i]);
+          final pc = _mp(bk, panel: colKey);
+          final pR = _mr(bk);
           canvas.drawCircle(
             pc,
-            br,
+            pR,
             ui.Paint()..color = const Color(0x6612A150),
           );
           canvas.drawCircle(
             pc,
-            br,
+            pR,
             ui.Paint()
               ..style = ui.PaintingStyle.stroke
               ..strokeWidth = 2
               ..color = const Color(0xCC12A150),
           );
         }
+      }
+
+      // ── identity panels (roll / registration / subject) + set code ──
+      // Every digit the scanner actually read gets an indigo disc + ring on
+      // the exact bubble it came from, so a printed "রোল ৪২১৭" can be traced
+      // back to the sheet. A column that read '?' is *ambiguous*, not
+      // blank — ringing a guess would claim a bubble was filled, so the
+      // whole column gets a thin amber outline instead and the tutor looks
+      // there first. Geometry comes from the same OMrGeometry the sheet was
+      // printed with, so these are the printed columns.
+      final panels = [
+        (panel: 0, cols: 6, read: res.roll, key: OMrScanner.panelRoll),
+        (
+          panel: 1,
+          cols: 10,
+          read: res.registration,
+          key: OMrScanner.panelRegistration,
+        ),
+        (
+          panel: 2,
+          cols: 3,
+          read: res.subjectCode,
+          key: OMrScanner.panelSubject,
+        ),
+      ];
+      for (final p in panels) {
+        for (var c = 0; c < p.cols; c++) {
+          final ch = c < p.read.length ? p.read[c] : '?';
+          final digit = int.tryParse(ch);
+          if (digit != null) {
+            final bp = geo.digitBubble(p.panel, c, digit);
+            final bc = _mp(bp, panel: p.key);
+            final bR = _mr(bp);
+            haze.color = _ovIdentity.withOpacity(.32);
+            canvas.drawCircle(bc, bR, haze);
+            fineRing.color = _ovIdentity;
+            canvas.drawCircle(bc, bR, fineRing);
+          } else {
+            // Ambiguous column: outline the whole digit stack, not one
+            // bubble — nothing here is a read the tutor can trust.
+            final top = geo.digitBubble(p.panel, c, 0);
+            final bottom = geo.digitBubble(p.panel, c, 9);
+            final half = OMrGeometry.bubbleRadiusPx + 4 * OMrGeometry.k;
+            final yTop = top.dy - OMrGeometry.digitRowH / 2;
+            final yBot = bottom.dy + OMrGeometry.digitRowH / 2;
+            final quad = [
+              _mp(Offset(top.dx - half, yTop), panel: p.key),
+              _mp(Offset(top.dx + half, yTop), panel: p.key),
+              _mp(Offset(top.dx + half, yBot), panel: p.key),
+              _mp(Offset(top.dx - half, yBot), panel: p.key),
+            ];
+            fineRing.color = _ovReview;
+            final box = Path()..addPolygon(quad, true);
+            canvas.drawPath(box, fineRing);
+          }
+        }
+      }
+
+      // Set code (ক/খ/গ/ঘ) — teal, so it never reads as a graded verdict.
+      if (res.setCode >= 0 && res.setCode <= 3) {
+        final sp = geo.setBubble(res.setCode);
+        final sc = _mp(sp, panel: OMrScanner.panelSet);
+        final sR = _mr(sp);
+        haze.color = _ovSet.withOpacity(.32);
+        canvas.drawCircle(sc, sR, haze);
+        fineRing.color = _ovSet;
+        canvas.drawCircle(sc, sR, fineRing);
       }
 
       final picture = rec.endRecording();
@@ -775,6 +944,44 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Colour key for the marked sheet, drawn directly under the overlay
+  /// image so the indigo identity markers and the teal set marker are
+  /// readable without a manual.
+  Widget _overlayLegend() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 6,
+        children: [
+          _legendKey('Correct', _ovCorrect),
+          _legendKey('Wrong', _ovWrong),
+          _legendKey('Review', _ovReview),
+          _legendKey('Roll/Reg/Subject', _ovIdentity),
+          _legendKey('Set', _ovSet),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendKey(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10.5, color: AppTheme.muted),
+        ),
+      ],
+    );
   }
 
   Future<void> _printScorecard() async {
@@ -826,6 +1033,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   void _scanNext() {
     setState(() {
       _step = 1;
+      _saved = false;
+      _scanHint = null;
       _activeRecordId = null;
       _photoBytes = null;
       _photoImage = null;
@@ -861,7 +1070,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
         _activeRecordId = record.id;
         _graded = graded;
         _overlayJpg = overlay;
-        _step = 3;
+        _step = 2;
+        _saved = true;
       });
       await _loadHistory();
     } catch (e) {
@@ -913,12 +1123,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 30),
           children: [
             WorkflowProgress(
-              steps: const [
-                'Choose paper',
-                'Capture sheet',
-                'Review answers',
-                'Grade & save',
-              ],
+              steps: const ['Paper & key', 'Scan', 'Review & print'],
               current: _step,
             ),
             if (_step > 0)
@@ -1063,7 +1268,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                 onPressed: _busy || _keyDone != _total
                     ? null
                     : () => setState(() => _step = 1),
-                child: const Text('Continue to capture'),
+                child: const Text('Continue to scan'),
               ),
             ],
             if (_step == 1) ...[
@@ -1073,7 +1278,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Capture the OMR sheet',
+                      'Scan the OMR sheet',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -1084,6 +1289,10 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                       'Keep the whole sheet in frame with all four corner marks visible, in even light.',
                       style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
                     ),
+                    if (_scanHint != null) ...[
+                      const SizedBox(height: 10),
+                      _retakeHint(),
+                    ],
                     const SizedBox(height: 10),
                     if (_photoBytes == null)
                       Row(
@@ -1141,6 +1350,15 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
               ),
               const SizedBox(height: 12),
             ],
+            if (_step == 1 && _photoBytes != null) ...[
+              const SizedBox(height: 12),
+              AppButton(
+                label: 'Read sheet & review',
+                icon: PhosphorIcons.qrCodeDuotone,
+                onPressed: _busy ? null : _scan,
+              ),
+            ],
+            // ── Review & print: tap-to-correct review, then the score card ──
             if (_step == 2 && result != null) ...[
               if (_photoBytes != null)
                 SizedBox(
@@ -1157,21 +1375,20 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   onChanged: (r) => setState(() {
                     _result = r;
                     _graded = OMrScanner.grade(r, _key);
+                    // A corrected reading is a new review: the score card
+                    // stays hidden until it is saved again.
+                    _saved = false;
                   }),
                 ),
               ),
               const SizedBox(height: 12),
               FilledButton(
                 onPressed: _busy ? null : _confirmReview,
-                child: const Text('Confirm answers, grade & save'),
-              ),
-            ],
-            if (_step == 1 && _photoBytes != null) ...[
-              const SizedBox(height: 12),
-              AppButton(
-                label: 'Read answers for review',
-                icon: PhosphorIcons.qrCodeDuotone,
-                onPressed: _busy ? null : _scan,
+                child: Text(
+                  _saved
+                      ? 'Save review changes'
+                      : 'Confirm answers, grade & save',
+                ),
               ),
             ],
             if (_batchMode) ...[
@@ -1241,7 +1458,8 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                   ],
                 ),
               ),
-            if (_step == 3 && result != null && graded != null) ...[
+            if (_step == 2 && _saved && result != null && graded != null) ...[
+              const SizedBox(height: 14),
               GlassCard(
                 padding: const EdgeInsets.all(16),
                 highlighted: true,
@@ -1324,20 +1542,15 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                           ),
                         ),
                       ),
-                    if (_overlayJpg != null)
+                    if (_overlayJpg != null) ...[
                       ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         child: Image.memory(_overlayJpg!, fit: BoxFit.fitWidth),
                       ),
+                      _overlayLegend(),
+                    ],
                     const SizedBox(height: 12),
                     _verdictGrid(graded),
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => setState(() => _step = 2),
-                      icon: const AppDuotoneIcon(
-                        PhosphorIcons.pencilSimpleDuotone,
-                      ),
-                      label: const Text('Review / correct readings'),
-                    ),
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -1527,6 +1740,57 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
   String _dateStr(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
+  /// Amber retake prompt for the Scan step. The failure dialog is
+  /// dismissible, so the reason for the failed read stays on screen next to a
+  /// one-tap retake.
+  Widget _retakeHint() => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.warning.withOpacity(.10),
+          border: Border.all(color: AppTheme.warning.withOpacity(.45)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const AppDuotoneIcon(
+              PhosphorIcons.warningCircle,
+              color: AppTheme.warning,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _scanHint!,
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 3),
+                  const Text(
+                    'Retake the photo with the whole sheet in frame, all four '
+                    'corner marks visible, in even light.',
+                    style: TextStyle(fontSize: 11, color: AppTheme.muted),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _openCamera,
+                      icon: const AppDuotoneIcon(
+                        PhosphorIcons.cameraDuotone,
+                        size: 16,
+                      ),
+                      label: const Text('Retake photo'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
   Widget _chip(String label, Color color) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
@@ -1588,6 +1852,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                         color: AppTheme.muted,
                       ),
                     ),
+                    _overlayLegend(),
                   ],
                 ),
               );
@@ -1765,6 +2030,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                               _result = null;
                               _graded = null;
                               _activeRecordId = null;
+                              _saved = false;
                             }),
                     child: Center(
                       child: Container(
@@ -1992,7 +2258,7 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
     setState(() {
       _busy = false;
       _batchProgress = null;
-      _step = 3;
+      _step = 2;
       _batchDone = items;
       _batchDoneOverlays = overlays;
       _batchMode = false;

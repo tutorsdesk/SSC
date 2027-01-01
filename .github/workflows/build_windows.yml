@@ -144,10 +144,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "windows-build-${{ github.run_number }}"
+          # Full release, never a prerelease: the version tag is an official
+          # build for Windows too.
           gh release create $tag `
             "Tutor'sDesk-Windows-Portable.zip" `
             "Tutor'sDesk-Windows-Setup.exe" `
             --target "${{ github.sha }}" `
-            --prerelease `
-            --title "Tutor's Desk for Windows EXPERIMENTAL — Build ${{ github.run_number }}" `
-            --notes "EXPERIMENTAL Windows x64 build. Choose the Setup EXE for installation or the Portable ZIP for use without installation."
+            --latest `
+            --title "Tutor's Desk for Windows — Build ${{ github.run_number }}" `
+            --notes "Tutor's Desk for Windows x64, build ${{ github.run_number }}. Choose the Setup EXE to install (per-user, no admin rights) or the Portable ZIP to run without installing."
