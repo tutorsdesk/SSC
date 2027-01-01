@@ -27,6 +27,15 @@ class OmScanRecord {
   /// Scan + grade duration in milliseconds (0 for older records).
   final int durationMs;
 
+  /// Question indices (0-based) the reader flagged as unclear, so the batch
+  /// review can jump straight to them. Empty for a clean sheet and for
+  /// records saved before this existed.
+  final List<int> reviewIndices;
+
+  /// Bitmask of identity panels that came back unclear — see
+  /// `OmSheetFlags.rollBit` and friends. Zero on a clean sheet.
+  final int unclearBits;
+
   const OmScanRecord({
     required this.id,
     required this.date,
@@ -46,6 +55,8 @@ class OmScanRecord {
     required this.key,
     this.durationMs = 0,
     this.correctedIndices = const [],
+    this.reviewIndices = const [],
+    this.unclearBits = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -67,6 +78,8 @@ class OmScanRecord {
         'correctedIndices': correctedIndices,
         'key': key,
         'durationMs': durationMs,
+        if (reviewIndices.isNotEmpty) 'reviewIndices': reviewIndices,
+        if (unclearBits != 0) 'unclearBits': unclearBits,
       };
 
   static OmScanRecord fromJson(Map<String, dynamic> m) => OmScanRecord(
@@ -95,6 +108,11 @@ class OmScanRecord {
             .whereType<num>()
             .map((e) => e.toInt())
             .toList(),
+        reviewIndices: (m['reviewIndices'] as List? ?? const [])
+            .whereType<num>()
+            .map((e) => e.toInt())
+            .toList(),
+        unclearBits: (m['unclearBits'] as num? ?? 0).toInt(),
       );
 }
 
@@ -134,9 +152,13 @@ class OmrStore {
   OmrStore._();
 
   static const _legacyHistoryKey = 'omr_scan_history';
+  static const _legacySessionKey = 'omr_batch_session';
+  static const _legacyLastScanKey = 'omr_last_scan';
   static const _legacyKeyDraftKey = 'omr_key_draft';
   static String get _historyKey => LocalAccountScope.key(_legacyHistoryKey);
   static String get _keyDraftKey => LocalAccountScope.key(_legacyKeyDraftKey);
+  static String get _sessionKey => LocalAccountScope.key(_legacySessionKey);
+  static String get _lastScanKey => LocalAccountScope.key(_legacyLastScanKey);
   static const _maxHistory = 60;
 
   static Future<String?> _claimLegacy(
@@ -218,5 +240,58 @@ class OmrStore {
   static Future<void> saveKeyDraft(OmKeyDraft draft) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyDraftKey, json.encode(draft.toJson()));
+  }
+  // ── Active batch session
+  // The models live in omr_batch.dart, which imports this file; taking the
+  // encode/decode as callbacks keeps the store free of a circular import.
+
+  /// The batch session left open (null when none, or when it was finished).
+  static Future<T?> loadSession<T>({
+    required T Function(Map<String, dynamic> json) decode,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await _claimLegacy(prefs, _sessionKey, _legacySessionKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! Map) return null;
+      return decode(decoded.cast<String, dynamic>());
+    } catch (_) {
+      return null; // a damaged session must not block scanning
+    }
+  }
+
+  static Future<void> saveSession(Map<String, dynamic> jsonMap) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_sessionKey, json.encode(jsonMap));
+  }
+
+  static Future<void> clearSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_sessionKey);
+  }
+
+  // ── Last used paper and key
+
+  /// The paper the scanner should open with, so "Scan OMR" can go straight
+  /// to the camera instead of a setup form.
+  static Future<T?> loadLastScan<T>({
+    required T Function(Map<String, dynamic> json) decode,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = await _claimLegacy(prefs, _lastScanKey, _legacyLastScanKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! Map) return null;
+      return decode(decoded.cast<String, dynamic>());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveLastScan(Map<String, dynamic> jsonMap) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lastScanKey, json.encode(jsonMap));
   }
 }
