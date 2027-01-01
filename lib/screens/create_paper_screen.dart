@@ -703,11 +703,10 @@ class _CreatePaperScreenState extends State<CreatePaperScreen> {
                           ),
                         const Spacer(),
                         FilledButton.icon(
-                          onPressed: c.busy ||
-                                  !c.initialized ||
-                                  !_continueAllowed
-                              ? null
-                              : next,
+                          onPressed:
+                              c.busy || !c.initialized || !_continueAllowed
+                                  ? null
+                                  : next,
                           icon: c.busy
                               ? const SizedBox(
                                   width: 16,

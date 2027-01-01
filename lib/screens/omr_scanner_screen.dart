@@ -2936,8 +2936,9 @@ class _OMrScannerScreenState extends State<OMrScannerScreen> {
                         height: 26,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color:
-                              chosen == o ? AppColors.emerald : AppColors.surface,
+                          color: chosen == o
+                              ? AppColors.emerald
+                              : AppColors.surface,
                           border: Border.all(
                             color: chosen == o
                                 ? AppColors.emerald

@@ -507,34 +507,34 @@ class _PapersLibraryScreenState extends State<PapersLibraryScreen>
         behavior: HitTestBehavior.translucent,
         onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
         child: RefreshIndicator(
-        color: AppColors.emerald,
-        backgroundColor: AppColors.surface,
-        onRefresh: _reload,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.gutter,
-            8,
-            AppSpacing.gutter,
-            28,
-          ),
-          children: [
-            _header(),
-            const SizedBox(height: 14),
-            TdSearchField(
-              controller: _search,
-              focusNode: _searchFocus,
-              hint: 'Search question papers…',
-              onChanged: (value) =>
-                  setState(() => _query = value.trim().toLowerCase()),
+          color: AppColors.emerald,
+          backgroundColor: AppColors.surface,
+          onRefresh: _reload,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.gutter,
+              8,
+              AppSpacing.gutter,
+              28,
             ),
-            const SizedBox(height: 12),
-            _filterChips(),
-            const SizedBox(height: 16),
-            ..._cards(),
-          ],
+            children: [
+              _header(),
+              const SizedBox(height: 14),
+              TdSearchField(
+                controller: _search,
+                focusNode: _searchFocus,
+                hint: 'Search question papers…',
+                onChanged: (value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+              ),
+              const SizedBox(height: 12),
+              _filterChips(),
+              const SizedBox(height: 16),
+              ..._cards(),
+            ],
+          ),
         ),
-      ),
       );
 
   Widget _header() => Row(

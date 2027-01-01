@@ -1225,6 +1225,5 @@ class TdTabScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<TdTabScope>()?.visible;
 
   @override
-  bool updateShouldNotify(TdTabScope oldWidget) =>
-      oldWidget.visible != visible;
+  bool updateShouldNotify(TdTabScope oldWidget) => oldWidget.visible != visible;
 }

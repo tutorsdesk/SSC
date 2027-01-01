@@ -6,7 +6,8 @@ import 'package:tutors_desk/services/omr/omr_store.dart';
 import 'package:tutors_desk/theme/app_theme.dart';
 
 /// A sitting with nothing unclear: one clean sheet, graded.
-OmBatchSession sitting({String id = 's1', String title = 'Physics Model Test'}) =>
+OmBatchSession sitting(
+        {String id = 's1', String title = 'Physics Model Test'}) =>
     OmBatchSession(
       id: id,
       startedAt: DateTime(2026, 12, 29),
@@ -118,7 +119,8 @@ void main() {
       // The old sitting stays, the banner explains the failed refresh, and
       // nothing is stuck loading.
       expect(find.textContaining('Physics Model Test'), findsWidgets);
-      expect(find.text('Results could not refresh — tap to retry'), findsOneWidget);
+      expect(find.text('Results could not refresh — tap to retry'),
+          findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   });

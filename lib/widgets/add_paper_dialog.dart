@@ -59,8 +59,7 @@ class _AddPaperDialogState extends State<AddPaperDialog> {
     super.dispose();
   }
 
-  String get _lang =>
-      widget.language ?? AppSettings.sheetLanguage.value;
+  String get _lang => widget.language ?? AppSettings.sheetLanguage.value;
 
   bool get _bengali => _lang != 'en';
 
@@ -72,9 +71,8 @@ class _AddPaperDialogState extends State<AddPaperDialog> {
     Navigator.of(context).pop(
       AddPaperDraft(
         title: _title.text.trim(),
-        subject: _subject == _other
-            ? (other.isEmpty ? _other : other)
-            : _subject,
+        subject:
+            _subject == _other ? (other.isEmpty ? _other : other) : _subject,
         year: _year.text.trim(),
         fromPhotos: fromPhotos,
       ),
@@ -154,8 +152,7 @@ class _AddPaperDialogState extends State<AddPaperDialog> {
                           child: Text(s, overflow: TextOverflow.ellipsis),
                         ),
                     ],
-                    onChanged: (v) =>
-                        setState(() => _subject = v ?? _subject),
+                    onChanged: (v) => setState(() => _subject = v ?? _subject),
                   ),
                   if (_subject == _other) ...[
                     const SizedBox(height: 12),

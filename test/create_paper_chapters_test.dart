@@ -6,7 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// the shared CreatePaperController, which needs the question bank), so these
 /// assertions pin the guard's wiring rather than pumping the wizard.
 void main() {
-  final source = File('lib/screens/create_paper_screen.dart').readAsStringSync();
+  final source =
+      File('lib/screens/create_paper_screen.dart').readAsStringSync();
 
   test('the Chapters step offers an explicit All chapters toggle', () {
     expect(source.contains("label: 'All chapters'"), isTrue);
